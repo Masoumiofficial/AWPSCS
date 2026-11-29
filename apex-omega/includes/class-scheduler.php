@@ -575,6 +575,10 @@ class Scheduler {
                     }
                 } catch (\Throwable $e) { error_log('[APEX Ω] Commentor fallback tick error: '.$e->getMessage()); }
             }
+            // 💬 ادامهٔ دستهٔ کامنت نیمه‌کاره (اگر اجرای دستی به دلیل بودجهٔ زمانی نصفه ماند)
+            if (class_exists('\\ApexOmega\\Core\\CommentGuardian')) {
+                try { \ApexOmega\Core\CommentGuardian::continue_pending(); } catch (\Throwable $e) { error_log('[APEX Ω] pending comments: ' . $e->getMessage()); }
+            }
             // 2.0-alpha: پردازش صف هوشمند (queue worker) — 5 job هر تیک با اولویت
             if (class_exists('\\ApexOmega\\Core\\QueueWorker')) {
                 try { \ApexOmega\Core\QueueWorker::tick(5); } catch (\Throwable $e) { error_log('[APEX Ω] Queue tick error: '.$e->getMessage()); }

@@ -340,3 +340,122 @@ if (!function_exists('apex_omega_apply_avg_cap')) {
     }
 }
 
+
+/**
+ * ── سازگاری mbstring ─────────────────────────────────────────────────────────
+ * اگر هاست تابع‌های mbstring را نداشته باشد (کاملاً رایج است)، هر فراخوانی mb_*
+ * باعث Fatal error و صفحهٔ «خطای مهم در این وب‌سایت» می‌شود — مثلاً وسط افزودن
+ * کامنت یا ساخت متن. اینجا معادل‌های UTF-8 به‌صورت fallback ساخته می‌شوند،
+ * بدون نیاز به توابع PCRE با پرچم /u (که خودش به UTF-8 معتبر وابسته است).
+ */
+if (!function_exists('apex_omega_mb_ready')) {
+    function apex_omega_mb_ready(): bool {
+        static $ready = null;
+        if ($ready !== null) return $ready;
+        $ready = function_exists('mb_strlen') && function_exists('mb_substr');
+        return $ready;
+    }
+}
+
+if (!function_exists('mb_strlen')) {
+    /** شمارش کاراکتر (نه بایت) برای UTF-8 — معادل mb_strlen */
+    function mb_strlen($s, $enc = null) {
+        $s = (string) $s;
+        $n = 0;
+        $len = strlen($s);
+        for ($i = 0; $i < $len; $i++) {
+            $b = ord($s[$i]);
+            // فقط بایت آغازین هر کاراکتر شمرده می‌شود (0x80–0xBF بایت ادامه است)
+            if (($b & 0xC0) !== 0x80) $n++;
+        }
+        return $n;
+    }
+}
+
+if (!function_exists('mb_substr')) {
+    /** برش کاراکترمحور UTF-8 — معادل mb_substr (پیش‌فرض start=0) */
+    function mb_substr($s, $start, $length = null, $enc = null) {
+        $s = (string) $s;
+        $len = strlen($s);
+        // نقشهٔ بایت‌آغاز → شمارهٔ کاراکتر
+        $pos = [];
+        for ($i = 0; $i < $len; $i++) {
+            if ((ord($s[$i]) & 0xC0) !== 0x80) $pos[] = $i;
+        }
+        $pos[] = $len;
+        $count = count($pos) - 1;
+        $start = (int) $start;
+        if ($start < 0) $start = max(0, $count + $start);
+        if ($start > $count) return '';
+        $end = ($length === null) ? $count : $start + (int) $length;
+        if ($end < $start) $end = $start;
+        if ($end > $count) $end = $count;
+        return substr($s, $pos[$start], $pos[$end] - $pos[$start]);
+    }
+}
+
+if (!function_exists('mb_strpos')) {
+    /** معادل mb_strpos — آفست بر حسب کاراکتر */
+    function mb_strpos($haystack, $needle, $offset = 0, $enc = null) {
+        $haystack = (string) $haystack; $needle = (string) $needle;
+        if ($needle === '') return false;
+        if ($offset > 0) $haystack = (string) mb_substr($haystack, $offset);
+        $byte = strpos($haystack, $needle);
+        return $byte === false ? false : mb_strlen(substr($haystack, 0, $byte));
+    }
+}
+
+if (!function_exists('mb_strrpos')) {
+    function mb_strrpos($haystack, $needle, $offset = 0, $enc = null) {
+        $haystack = (string) $haystack; $needle = (string) $needle;
+        if ($needle === '') return false;
+        $byte = strrpos($haystack, $needle);
+        return $byte === false ? false : mb_strlen(substr($haystack, 0, $byte));
+    }
+}
+
+if (!function_exists('mb_stripos')) {
+    /** جست‌وجوی بدون حساسیت به حروف — آفست کاراکتری */
+    function mb_stripos($haystack, $needle, $offset = 0, $enc = null) {
+        $haystack = (string) $haystack; $needle = (string) $needle;
+        if ($needle === '') return false;
+        if ($offset > 0) $haystack = (string) mb_substr($haystack, $offset);
+        $byte = stripos($haystack, $needle);
+        return $byte === false ? false : mb_strlen(substr($haystack, 0, $byte));
+    }
+}
+
+if (!function_exists('mb_strtolower')) {
+    /** حروف کوچک برای فارسی/عربی/انگلیسی — بدون نیاز به mbstring */
+    function mb_strtolower($s, $enc = null) {
+        $s = (string) $s;
+        $map = [
+            'أ' => 'ا', // همیشه برای تطبیق نام‌ها مفید است
+            'إ' => 'ا', 'آ' => 'ا', 'ٱ' => 'ا', 'ة' => 'ه', 'ى' => 'ی', 'ي' => 'ی', 'ك' => 'ک',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        ];
+        return strtr(strtolower($s), $map);
+    }
+}
+
+if (!function_exists('mb_strtoupper')) {
+    function mb_strtoupper($s, $enc = null) { return strtoupper((string) $s); }
+}
+
+if (!function_exists('mb_strimwidth')) {
+    /** کوتاه‌کردن با «…» — معادل سادهٔ mb_strimwidth */
+    function mb_strimwidth($s, $start, $width, $trimmarker = '', $enc = null) {
+        $s = (string) mb_substr((string) $s, (int) $start);
+        if (mb_strlen($s) <= (int) $width) return $s;
+        return rtrim(mb_substr($s, 0, max(0, (int) $width - mb_strlen((string) $trimmarker)))) . $trimmarker;
+    }
+}
+
+if (!function_exists('mb_str_split')) {
+    function mb_str_split($s, $len = 1, $enc = null) {
+        $out = []; $n = mb_strlen($s);
+        for ($i = 0; $i < $n; $i += max(1, (int) $len)) $out[] = mb_substr($s, $i, $len);
+        return $out;
+    }
+}

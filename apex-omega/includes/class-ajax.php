@@ -84,6 +84,8 @@ class Ajax {
             wp_send_json_error(['message' => 'نشانه امنیتی نامعتبر (nonce) — صفحه را رفرش کنید.'], 403);
         }
 
+        // هر خطای PHP/باگ در هندلر → پاسخ JSON خوانا (به‌جای صفحهٔ «خطای مهم در این وب‌سایت»)
+        try {
         switch ($action) {
             case 'apex_save_manual':
                 self::save_manual();
@@ -240,6 +242,27 @@ class Ajax {
             default:
                 wp_send_json_error(['message' => 'اکشن نامعتبر'], 400);
         }
+        } catch (\Throwable $e) {
+            self::log_runtime_error($e, $action);
+            wp_send_json_error([
+                'message' => 'خطای اجرایی: ' . $e->getMessage(),
+                'detail'  => basename($e->getFile()) . ':' . $e->getLine(),
+                'action'  => $action,
+            ], 500);
+        }
+    }
+
+    // ثبت خطای اجرایی برای دیدن در پنل (بدون نیاز به دسترسی به لاگ هاست)
+    public static function log_runtime_error(\Throwable $e, string $where = ''): void {
+        $opt = get_option('apex_omega_last_error', []);
+        if (!is_array($opt)) $opt = [];
+        $opt['at'] = time();
+        $opt['where'] = $where ?: $opt['where'];
+        $opt['message'] = substr(preg_replace('/\s+/', ' ', $e->getMessage()), 0, 300);
+        $opt['file'] = basename($e->getFile()) . ':' . $e->getLine();
+        $opt['count'] = (int)($opt['count'] ?? 0) + 1;
+        update_option('apex_omega_last_error', $opt, false);
+        error_log('[APEX Ω] ' . $where . ' — ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
     }
 
     private static function save_manual(): void {
@@ -978,11 +1001,42 @@ class Ajax {
             $ids = \ApexOmega\Core\ArtistManager::get_selected_works_ids(5000);
         }
         if (empty($ids)) wp_send_json_error(['message'=>'هیچ پستی در دسته selected-works یافت نشد.'], 400);
-        $res = \ApexOmega\Core\CommentGuardian::bulk_apply_to_ids($ids, $min, $max, [
+        @set_time_limit(300);
+        // بودجهٔ زمانی نرم: اگر تعداد پست‌ها زیاد است، هر بار فقط بخشی پردازش شود
+        // تا ریکوئست با ۵۰۴/Timeout نکشد (که صفحهٔ «خطای مهم» می‌دهد).
+        $t0 = microtime(true);
+        $per_post = max(1, $max);
+        $budget = 18.0; // ثانیه — محافظه‌کارانه برای هاست‌های اشتراکی
+        $cap_by_budget = (int) max(3, floor($budget / (0.35 + 0.06 * $per_post)));
+        $batch_ids = $ids;
+        $remaining = [];
+        if (count($ids) > $cap_by_budget) {
+            $batch_ids = array_slice($ids, 0, $cap_by_budget);
+            $remaining = array_slice($ids, $cap_by_budget);
+            update_option('apex_omega_comments_pending_ids', $remaining, false);
+        } else {
+            delete_option('apex_omega_comments_pending_ids');
+        }
+        update_option('apex_omega_comments_pending_opts', [
+            'min' => $min, 'max' => $max, 'mode' => $mode,
+            'only_zero' => $only_zero, 'is_premium' => $is_premium,
+        ], false);
+        $res = \ApexOmega\Core\CommentGuardian::bulk_apply_to_ids($batch_ids, $min, $max, [
             'mode' => $mode,
             'only_zero' => $only_zero,
             'is_premium' => $is_premium,
         ]);
+        if (is_array($res)) {
+            $res['processed_posts'] = count($batch_ids);
+            $res['remaining_posts'] = count($remaining);
+            $res['total_posts'] = count($ids);
+            $res['elapsed'] = round(microtime(true) - $t0, 1);
+            if ($remaining) {
+                $res['message'] = ($res['message'] ?? '') . ' — ' . number_format_i18n(count($batch_ids))
+                    . ' آهنگ در این اجرا پردازش شد؛ ' . number_format_i18n(count($remaining))
+                    . ' آهنگ باقی مانده، دوباره دکمه را بزن (یا چند دقیقه صبر کن تا تیک خودکار ادامه دهد).';
+            }
+        }
         if (empty($res['success'])) wp_send_json_error($res, 400);
         wp_send_json_success($res);
     }

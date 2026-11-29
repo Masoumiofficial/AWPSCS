@@ -312,7 +312,12 @@ $comment_total_site = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comment
         html+='<div style="margin-top:8px;color:#065f46">✅ شناسه: '+(d.execution_id||'')+' — کامنت‌ها طبیعی (عالییییی، اهنگ، ❤️) و ضدتکرار</div>';
         detailEl.innerHTML=html;
       }
-      if(j.success) setTimeout(()=>location.reload(),2800);
+      if(!j.success){
+        // پیام خطای واقعی از سرور را نشان بده (نه reload کورکورانه)
+        if(detailEl){ detailEl.style.display='block'; detailEl.innerHTML='<pre style="white-space:pre-wrap;color:#991b1b;font-size:12px">'+(j.data&&(j.data.message||j.data.msg)||JSON.stringify(j.data||j).slice(0,600))+'</pre>'; }
+      } else if((j.data.applied_comments||0) > 0){
+        setTimeout(()=>location.reload(),2800);
+      }
     }).catch(e=>{ if(resEl){ resEl.style.display='inline-flex'; resEl.textContent='خطا: '+e; resEl.style.background='#fee2e2'; }}).finally(()=>{btn.disabled=false; btn.textContent=o;});
   });
   document.getElementById('apex-comments-stats-refresh')?.addEventListener('click',function(){

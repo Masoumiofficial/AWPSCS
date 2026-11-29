@@ -208,6 +208,19 @@ class Plugin {
             }
         }
 
+        // 🐞 آخرین خطای اجرایی (برای وقتی صفحهٔ «خطای مهم» می‌آید و به لاگ هاست دسترسی نداری)
+        if (apex_omega_user_can_manage()) {
+            $err = get_option('apex_omega_last_error', []);
+            if (is_array($err) && !empty($err['message']) && (time() - (int)($err['at'] ?? 0)) < 7 * DAY_IN_SECONDS && empty($_GET['apex_err_dismiss'])) {
+                $when = !empty($err['at']) ? human_time_diff((int)$err['at'], time()) . ' پیش' : '';
+                echo '<div class="notice notice-error"><p><strong>APEX Ω — خطای اجرایی:</strong> '
+                    . esc_html($err['message'])
+                    . ($when ? ' <small>(' . esc_html($when) . ' — ' . esc_html($err['where'] ?? '') . ')</small>' : '')
+                    . ' <a href="' . esc_url(add_query_arg('apex_err_dismiss', '1')) . '">' . esc_html__('پاک کردن', 'apex-omega') . '</a></p></div>';
+            }
+            if (!empty($_GET['apex_err_dismiss'])) delete_option('apex_omega_last_error');
+        }
+
         // بررسی برنامه‌های نیازمند بررسی
         if (apex_omega_user_can_manage()) {
             global $wpdb;

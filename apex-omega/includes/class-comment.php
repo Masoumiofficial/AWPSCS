@@ -2145,8 +2145,35 @@ private static function fallback_text(int $weight, int $views, string $title = '
             'execution_id'=>$exec,
             'errors'=>$errors,
             'details'=>$details,
+            'max_per_post'=>$max_per_post,
+            'mode'=>$mode,
             'message'=> $applied_comments ? "✅ {$applied_comments} کامنت به {$applied_posts} از {$total} آهنگ ({$pct_posts}٪) اضافه شد — میانگین {$avg_before} → {$avg_after}" : 'هیچ کامنتی اضافه نشد (همه به سقف رسیده یا فیلتر شدند)',
         ];
+    }
+
+    /**
+     * ادامهٔ دستهٔ کامنتِ نیمه‌کاره — هر تیک ۵ دقیقه‌ای بخشی از «pending ids» را انجام می‌دهد.
+     * این کار جلوی Timeout و صفحهٔ «خطای مهم در این وب‌سایت» را می‌گیرد و افزودن هزاران
+     * کامنت را به‌صورت خودکار و ایمن تمام می‌کند.
+     */
+    public static function continue_pending(int $chunk = 12): array {
+        global $wpdb;
+        $pending = get_option('apex_omega_comments_pending_ids', []);
+        if (!is_array($pending) || empty($pending)) return ['done' => 0];
+        $pending = array_values(array_filter(array_map('intval', $pending)));
+        if (empty($pending)) { delete_option('apex_omega_comments_pending_ids'); return ['done' => 0]; }
+        $opts = get_option('apex_omega_comments_pending_opts', []);
+        if (!is_array($opts) || empty($opts)) $opts = ['min' => 3, 'max' => 8, 'mode' => 'add'];
+        $chunk_ids = array_slice($pending, 0, max(1, $chunk));
+        $rest = array_slice($pending, count($chunk_ids));
+        if ($rest) update_option('apex_omega_comments_pending_ids', $rest, false);
+        else delete_option('apex_omega_comments_pending_ids');
+        $res = self::bulk_apply_to_ids($chunk_ids, (int)$opts['min'], (int)$opts['max'], [
+            'mode' => $opts['mode'] ?? 'add',
+            'only_zero' => !empty($opts['only_zero']),
+            'is_premium' => $opts['is_premium'] ?? null,
+        ]);
+        return ['done' => (int)($res['applied_comments'] ?? 0), 'posts' => count($chunk_ids), 'left' => count($rest)];
     }
 
     // استخراج نام خواننده از عنوان وقتی ترم taxonomy ثبت نشده: «... از پازل بند» / «- پازل بند» / نام شناخته‌شده
