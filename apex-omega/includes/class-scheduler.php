@@ -111,6 +111,78 @@ class Scheduler {
         }
     }
 
+    /**
+     * گزارش سلامت کرون — چرا آمار تغییر نمی‌کند؟
+     * همه چیز از دیتابیس خوانده می‌شود، پس حتی اگر کرون مرده باشد درست جواب می‌دهد.
+     */
+    public static function health(): array {
+        $now = time();
+        $next = wp_next_scheduled(self::CRON_HOOK);
+        $next_c = wp_next_scheduled(self::COMMENT_HOOK);
+        $last_run = (int) get_option('apex_omega_last_cron_run', 0);
+        $missed = (int) get_option('apex_omega_cron_missed', 0);
+        $out = [
+            'cron_disabled' => (defined('DISABLE_WP_CRON') && DISABLE_WP_CRON),
+            'alternate_cron' => (defined('ALTERNATE_WP_CRON') && ALTERNATE_WP_CRON),
+            'next_main' => $next ?: 0,
+            'next_main_human' => $next ? gmdate('Y-m-d H:i', $next) : '',
+            'overdue_main' => ($next ? max(0, $now - (int)$next) : 0),
+            'next_comment' => $next_c ?: 0,
+            'last_run' => $last_run,
+            'last_run_human' => $last_run ? gmdate('Y-m-d H:i', $last_run) : '',
+            'minutes_since_last_run' => $last_run ? (int) round(($now - $last_run) / 60) : -1,
+            'missed' => $missed,
+            'is_stalled' => ($last_run === 0) || (($now - $last_run) > 45 * 60) || ($next && ($now - (int)$next) > 30 * 60),
+            'engines' => [
+                'evergreen' => class_exists('\\ApexOmega\\Core\\Evergreen') ? \ApexOmega\Core\Evergreen::get_settings()['enabled'] : false,
+                'autowatch' => class_exists('\\ApexOmega\\Core\\AutoWatch') ? \ApexOmega\Core\AutoWatch::get_settings()['enabled'] : false,
+                'commentor' => class_exists('\\ApexOmega\\Core\\CommentGuardian') ? \ApexOmega\Core\CommentGuardian::get_settings()['enabled'] : false,
+            ],
+            'last_activity' => [
+                'autowatch' => get_option('apex_omega_autowatch_last_run', []),
+                'commentor' => get_option('apex_omega_commentor_last_run', []),
+                'evergreen_tick' => (int) get_option('apex_evergreen_tick_count_' . get_current_blog_id(), 0),
+            ],
+            'ai' => [
+                'endpoint' => class_exists('\\ApexOmega\\Core\\AI_Helper') ? \ApexOmega\Core\AI_Helper::get_settings()['endpoint'] : '',
+                'configured' => class_exists('\\ApexOmega\\Core\\AI_Helper') ? \ApexOmega\Core\AI_Helper::is_configured() : false,
+                'last_failure' => get_option('apex_omega_ai_last_failure', []),
+                'down' => class_exists('\\ApexOmega\\Core\\AI_Helper') ? \ApexOmega\Core\AI_Helper::is_service_down() : false,
+            ],
+        ];
+        return $out;
+    }
+
+    // ثبت هر بار اجرای واقعی تیک (برای تشخیص «هیچ تغییری نبوده»)
+    public static function mark_run(): void {
+        update_option('apex_omega_last_cron_run', time(), false);
+        update_option('apex_omega_cron_missed', 0, false);
+    }
+
+    // توقف همهٔ موتورها — تا وقتی مشکل کرون حل شود، هیچ تغییری در آمار اعمال نشود
+    public static function pause_all(): array {
+        $done = [];
+        if (class_exists('\\ApexOmega\\Core\\Evergreen')) {
+            \ApexOmega\Core\Evergreen::save_settings(['enabled' => 0]); $done[] = 'evergreen';
+        }
+        if (class_exists('\\ApexOmega\\Core\\AutoWatch')) {
+            \ApexOmega\Core\AutoWatch::save_settings(['enabled' => 0]); $done[] = 'autowatch';
+        }
+        if (class_exists('\\ApexOmega\\Core\\CommentGuardian')) {
+            \ApexOmega\Core\CommentGuardian::save_settings(['enabled' => 0]); $done[] = 'commentor';
+        }
+        return $done;
+    }
+
+    public static function resume_all(): array {
+        $done = [];
+        if (class_exists('\\ApexOmega\\Core\\Evergreen')) { \ApexOmega\Core\Evergreen::save_settings(['enabled' => 1]); $done[] = 'evergreen'; }
+        if (class_exists('\\ApexOmega\\Core\\AutoWatch')) { \ApexOmega\Core\AutoWatch::save_settings(['enabled' => 1]); $done[] = 'autowatch'; }
+        if (class_exists('\\ApexOmega\\Core\\CommentGuardian')) { \ApexOmega\Core\CommentGuardian::save_settings(['enabled' => 1]); $done[] = 'commentor'; }
+        self::ensure_cron();
+        return $done;
+    }
+
     public static function ajax_heal_cron(): void {
         // جلوگیری از نشت HTML قبل از JSON (Warningها)
         while (ob_get_level() > 0) { ob_end_clean(); }
@@ -351,6 +423,7 @@ class Scheduler {
      */
     public static function tick(): void {
         global $wpdb;
+        self::mark_run();
         $table = Database::table_schedules();
         $now_gmt = current_time('mysql', true);
 

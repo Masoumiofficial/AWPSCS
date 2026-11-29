@@ -1106,7 +1106,9 @@ class CommentGuardian {
         }
         $clean = self::clean_song_title($title, $artist);
         // 35% AI (با لحن جدید طبیعی) ، 65% fallback محلی غیرتکراری
-        $use_ai = (mt_rand(1,100) <= 35);
+        // اگر سرویس AI خراب است، وقت تیک را با ۳۵٪ درخواست‌های شکست‌خورده هدر نده
+        $ai_alive = !(class_exists('\ApexOmega\Core\AI_Helper') && \ApexOmega\Core\AI_Helper::is_service_down());
+        $use_ai = $ai_alive && (mt_rand(1,100) <= 35);
         $txt = null;
         if ($use_ai) $txt = self::generate_via_ai($artist, $clean, $weight, $views, $post_age_days, $post_id);
         if (!$txt) $txt = self::fallback_text($weight, $views, $clean, $is_premium, $post_id, $post_age_days, $artist);
@@ -1335,10 +1337,12 @@ class CommentGuardian {
             'body'=>wp_json_encode($payload, JSON_UNESCAPED_UNICODE),
             'timeout'=>10,
         ]);
-        if (is_wp_error($resp)) return null;
+        if (is_wp_error($resp)) { \ApexOmega\Core\AI_Helper::note_failure('WP_Error: '.$resp->get_error_message()); return null; }
         $body = wp_remote_retrieve_body($resp);
         $data = json_decode($body, true);
         $content = $data['choices'][0]['message']['content'] ?? '';
+        if ($content === '') { \ApexOmega\Core\AI_Helper::note_failure('پاسخ خالی از سرویس AI'); return null; }
+        \ApexOmega\Core\AI_Helper::note_success();
         $content = trim($content);
         // تمیزکاری: حذف نقل قول و هشتگ
         $content = trim($content, " \t\n\r\0\x0B\"'«»");

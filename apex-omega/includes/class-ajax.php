@@ -56,6 +56,10 @@ class Ajax {
             'apex_reseed_job_status',
             'apex_apply_comments_selected',
             'apex_comment_stats_selected',
+            'apex_cron_health',
+            'apex_cron_fix',
+            'apex_automation_pause_all',
+            'apex_automation_resume_all',
         ];
         foreach ($actions as $a) {
             add_action('wp_ajax_' . $a, [__CLASS__, 'router']);
@@ -110,6 +114,10 @@ class Ajax {
             case 'apex_apply_tier':
                 self::apply_tier();
                 break;
+            case 'apex_cron_health': self::cron_health(); break;
+            case 'apex_cron_fix': self::cron_fix(); break;
+            case 'apex_automation_pause_all': self::automation_pause_all(); break;
+            case 'apex_automation_resume_all': self::automation_resume_all(); break;
             case 'apex_ai_suggest':
                 self::ai_suggest();
                 break;
@@ -583,6 +591,32 @@ class Ajax {
         wp_send_json_success($res);
     }
 
+    private static function cron_health(): void {
+        wp_send_json_success(\ApexOmega\Core\Scheduler::health());
+    }
+
+    // یک کلیک: کرون را از نو بساز + (اگر خواسته شد) موتورها را ادامه بده
+    private static function cron_fix(): void {
+        \ApexOmega\Core\Scheduler::ensure_cron();
+        \ApexOmega\Core\Scheduler::mark_run();
+        $resume = !empty($_POST['resume']);
+        if ($resume) \ApexOmega\Core\Scheduler::resume_all();
+        wp_send_json_success([
+            'message' => 'زمان‌بندی دوباره ساخته شد' . ($resume ? ' و موتورها روشن شدند' : ''),
+            'health'  => \ApexOmega\Core\Scheduler::health(),
+        ]);
+    }
+
+    private static function automation_pause_all(): void {
+        $done = \ApexOmega\Core\Scheduler::pause_all();
+        wp_send_json_success(['message' => 'همهٔ موتورها خاموش شد: ' . implode('، ', $done)]);
+    }
+
+    private static function automation_resume_all(): void {
+        $done = \ApexOmega\Core\Scheduler::resume_all();
+        wp_send_json_success(['message' => 'همهٔ موتورها روشن شد: ' . implode('، ', $done)]);
+    }
+
     private static function ai_suggest(): void {
         global $wpdb;
         $total = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type='post' AND post_status='publish'");
@@ -596,16 +630,15 @@ class Ajax {
         $data = [
             'api_key' => $_POST['api_key'] ?? '',
             'model' => $_POST['model'] ?? 'gpt-4o-mini',
-            'endpoint' => $_POST['endpoint'] ?? 'https://api.gapgpt.app/v1/chat/completions',
+            'endpoint' => $_POST['endpoint'] ?? 'https://api.gapgpt.ir/v1/chat/completions',
             'provider' => 'gapgpt',
         ];
-        // اگر کاربر •••• فرستاد، نگه دار
-        if ($data['api_key'] === '••••••••' || $data['api_key'] === '') {
+        // اگر کاربر •••• فرستاد (یعنی فیلد دست نخورده)، کلید قبلی نگه داشته شود
+        if ($data['api_key'] === '••••••••') {
             $cur = \ApexOmega\Core\AI_Helper::get_settings();
-            if (empty($_POST['api_key']) || $_POST['api_key'] === '••••••••') {
-                $data['api_key'] = $cur['api_key'];
-            }
+            $data['api_key'] = $cur['api_key'];
         }
+        // خالی فرستادن = حذف کلید و خاموش شدن AI (قبلاً نادیده گرفته می‌شد)
         \ApexOmega\Core\AI_Helper::save_settings($data);
         wp_send_json_success(['message'=>'ذخیره شد']);
     }

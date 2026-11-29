@@ -262,7 +262,7 @@ class Admin {
                 \ApexOmega\Core\AI_Helper::save_settings([
                     'api_key'  => $_POST['apex_ai_api_key'] ?? '',
                     'model'    => $_POST['apex_ai_model'] ?? 'gpt-4o-mini',
-                    'endpoint' => $_POST['apex_ai_endpoint'] ?? 'https://api.gapgpt.app/v1/chat/completions',
+                    'endpoint' => $_POST['apex_ai_endpoint'] ?? 'https://api.gapgpt.ir/v1/chat/completions',
                 ]);
             }
 

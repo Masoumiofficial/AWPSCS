@@ -103,8 +103,8 @@ $next_cron = $cron_ok ? get_date_from_gmt(gmdate('Y-m-d H:i:s', wp_next_schedule
         <div class="apex-g-grid">
           <div class="apex-f" style="grid-column:1/-1">
             <label for="f-ai-key">API Key (Bearer)</label>
-            <input id="f-ai-key" type="password" name="apex_ai_api_key" value="<?php echo isset($ai_set['api_key']) && $ai_set['api_key'] ? '••••••••' : ''; ?>" placeholder="sk-... از gapgpt.app">
-            <small>خالی = بدون تغییر. از <a href="https://gapgpt.app/platform-v2" target="_blank">gapgpt.app</a> بگیرید.</small>
+            <input id="f-ai-key" type="password" name="apex_ai_api_key" value="<?php echo isset($ai_set['api_key']) && $ai_set['api_key'] ? '••••••••' : ''; ?>" placeholder="sk-... از gapgpt.ir">
+            <small>خالی = بدون تغییر. از <a href="https://gapgpt.ir/platform-v2" target="_blank">gapgpt.ir</a> بگیرید.</small>
           </div>
           <div class="apex-f">
             <label for="f-ai-model">مدل</label>
@@ -112,7 +112,7 @@ $next_cron = $cron_ok ? get_date_from_gmt(gmdate('Y-m-d H:i:s', wp_next_schedule
           </div>
           <div class="apex-f">
             <label for="f-ai-endpoint">Endpoint</label>
-            <input id="f-ai-endpoint" type="url" name="apex_ai_endpoint" value="<?php echo esc_attr($ai_set['endpoint'] ?? 'https://api.gapgpt.app/v1/chat/completions'); ?>">
+            <input id="f-ai-endpoint" type="url" name="apex_ai_endpoint" value="<?php echo esc_attr($ai_set['endpoint'] ?? 'https://api.gapgpt.ir/v1/chat/completions'); ?>">
           </div>
         </div>
         <div class="apex-inline" style="margin-top:12px">

@@ -163,6 +163,29 @@ class Plugin {
             echo '<div class="notice notice-warning"><p>' . esc_html__('هشدار APEX Ω: WP-Cron غیرفعال است (DISABLE_WP_CRON). زمان‌بندی دقیق نیاز به Cron واقعی سرور دارد. به مستندات مراجعه کنید.', 'apex-omega') . '</p></div>';
         }
 
+        // ⏱ کرون مرده است؟ (این همان چیزی است که «چند روز هیچ تغییری نکرد» را توضیح می‌دهد)
+        if (apex_omega_user_can_manage() && class_exists('\\ApexOmega\\Core\\Scheduler')) {
+            $h = \ApexOmega\Core\Scheduler::health();
+            if (!empty($h['is_stalled'])) {
+                $url = admin_url('admin.php?page=apex-omega-automation');
+                $why = [];
+                if ($h['cron_disabled']) $why[] = 'DISABLE_WP_CRON در wp-config روشن است';
+                if ($h['minutes_since_last_run'] < 0) $why[] = 'هیچ اجرای ثبت‌شده‌ای وجود ندارد';
+                elseif ($h['minutes_since_last_run'] > 45) $why[] = 'آخرین اجرا ' . number_format_i18n($h['minutes_since_last_run']) . ' دقیقه پیش';
+                if ($h['overdue_main'] > 1800) $why[] = 'زمان اجرای بعدی ' . number_format_i18n((int)round($h['overdue_main'] / 60)) . ' دقیقه گذشته';
+                echo '<div class="notice notice-error"><p><strong>APEX Ω:</strong> ' . esc_html__('زمان‌بندی متوقف شده — آمار به‌روزرسانی نمی‌شود.', 'apex-omega');
+                if ($why) echo ' <small>(' . esc_html(implode(' · ', $why)) . ')</small>';
+                echo ' <a class="button button-small" href="' . esc_url($url) . '">' . esc_html__('بررسی سلامت کرون', 'apex-omega') . '</a></p></div>';
+            }
+            $ai = $h['ai'];
+            if (!empty($ai['down'])) {
+                $url2 = admin_url('admin.php?page=apex-omega-settings');
+                echo '<div class="notice notice-warning"><p><strong>APEX Ω:</strong> ' . esc_html__('سرویس هوش مصنوعی پاسخ نمی‌دهد — کامنت‌ها فعلاً بدون AI (از استخر محلی) ساخته می‌شوند.', 'apex-omega');
+                if (!empty($ai['last_failure']['reason'])) echo ' <small>' . esc_html($ai['last_failure']['reason']) . '</small>';
+                echo ' <a href="' . esc_url($url2) . '">' . esc_html__('تنظیمات AI', 'apex-omega') . '</a></p></div>';
+            }
+        }
+
         // بررسی برنامه‌های نیازمند بررسی
         if (apex_omega_user_can_manage()) {
             global $wpdb;

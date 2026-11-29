@@ -10,6 +10,11 @@ $overall = ($ever_enabled?33:0)+($aw_enabled?33:0)+($cm_enabled?34:0);
 $autowatch_last = get_option('apex_omega_autowatch_last_run', []);
 $commentor_last = get_option('apex_omega_commentor_last_run', []);
 $rhythm = \ApexOmega\Core\ArtistManager::get_rhythm_settings();
+$health = \ApexOmega\Core\Scheduler::health();
+$h_stalled = !empty($health['is_stalled']);
+$h_minutes = (int)$health['minutes_since_last_run'];
+$h_last = $h_minutes < 0 ? 'هیچ‌وقت' : ($h_minutes < 60 ? number_format_i18n($h_minutes) . ' دقیقه پیش' : number_format_i18n((int)round($h_minutes / 60)) . ' ساعت پیش');
+$h_next = $health['next_main'] ? date_i18n('H:i', $health['next_main'] + (int)(get_option('gmt_offset') * HOUR_IN_SECONDS)) : '—';
 ?>
 <div class="wrap apex-glass-wrap">
   <div class="apex-hero" style="background: linear-gradient(135deg,#0e7490 0%,#059669 50%,#9333ea 100%); color:#fff; border:none;">
@@ -23,6 +28,61 @@ $rhythm = \ApexOmega\Core\ArtistManager::get_rhythm_settings();
       <div style="background:rgba(255,255,255,0.15);"><span class="big" style="color:#fff;"><?php echo esc_html(number_format_i18n($total_posts)); ?></span><small style="color:#fff;">آهنگ تحت پوشش</small></div>
     </div>
   </div>
+<!-- ⏱ سلامت زمان‌بندی — چرا آمار تغییر نمی‌کند؟ -->
+<div class="apex-card" style="margin-top:14px;border-top:4px solid <?php echo $h_stalled ? '#dc2626' : '#059669'; ?>;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+    <div>
+      <h3 style="margin:0;">⏱ سلامت زمان‌بندی (WP-Cron)</h3>
+      <small style="color:#64748b;">اگر اینجا قرمز است، هیچ موتوری اجرا نمی‌شود؛ آمار قفل می‌ماند.</small>
+    </div>
+    <span class="apex-badge" style="background:<?php echo $h_stalled ? '#fee2e2' : '#dcfce7'; ?>;color:<?php echo $h_stalled ? '#991b1b' : '#166534'; ?>;font-weight:800;">
+      <?php echo $h_stalled ? '⛔ متوقف' : '✅ سالم'; ?>
+    </span>
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px;font-size:12px;">
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">آخرین اجرا<br><strong><?php echo esc_html($h_last); ?></strong></div>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">اجرای بعدی<br><strong><?php echo esc_html($h_next); ?></strong></div>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">تأخیر<br><strong><?php echo $health['overdue_main'] > 60 ? esc_html(number_format_i18n((int)round($health['overdue_main']/60)) . ' دقیقه') : 'ندارد'; ?></strong></div>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">WP-Cron<br><strong><?php echo $health['cron_disabled'] ? '❌ غیرفعال (DISABLE_WP_CRON)' : '✅ فعال'; ?></strong></div>
+  </div>
+
+  <?php if ($h_stalled): ?>
+  <div style="margin-top:10px;background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:10px;font-size:12px;color:#7f1d1d;line-height:1.9;">
+    <strong>چرا آمار تغییر نمی‌کند؟</strong>
+    <?php if ($health['cron_disabled']): ?>
+      <br>• در <code>wp-config.php</code> مقدار <code>DISABLE_WP_CRON</code> روی <code>true</code> است، پس وردپرس خودش کرون را صدا نمی‌زند. یا آن را <code>false</code> کنید، یا در سرور یک Cron واقعی روی <code>wp-cron.php</code> بگذارید (هر ۵ دقیقه).
+    <?php endif; ?>
+    <?php if ($h_minutes < 0 || $h_minutes > 45): ?>
+      <br>• یا کرون سایت قفل شده یا هیچ بازدیدی برای اجرای آن نبوده (سایت کم‌ترافیک + کرون مبتنی بر بازدید).
+    <?php endif; ?>
+    <br>• دکمهٔ «ترمیم زمان‌بندی» رویدادها را از نو می‌سازد؛ اگر سرور Cron واقعی دارد، آدرس زیر را به آن بدهید:
+    <br><code style="font-size:11px;">wget -q -O - https://<?php echo esc_html(wp_parse_url(home_url(), PHP_URL_HOST)); ?>/wp-cron.php?doing_wp_cron</code>
+  </div>
+  <?php endif; ?>
+
+  <?php if (!empty($health['ai']['down']) || (!$health['ai']['configured'])): ?>
+  <div style="margin-top:10px;background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:10px;font-size:12px;color:#78350f;line-height:1.9;">
+    <strong>سرویس هوش مصنوعی:</strong>
+    <?php if (!$health['ai']['configured']): ?>
+      کلید AI تنظیم نشده — کامنت‌ها از استخر محلی ساخته می‌شوند (کار می‌کند، فقط تنوع کمتر).
+    <?php else: ?>
+      پاسخ نمی‌دهد، پس درخواست‌های AI موقتاً کنار گذاشته می‌شوند تا تیک کند نشود.
+      <?php if (!empty($health['ai']['last_failure']['reason'])): ?><br><small><?php echo esc_html($health['ai']['last_failure']['reason']); ?></small><?php endif; ?>
+      <br><small>آدرس فعلی: <code><?php echo esc_html($health['ai']['endpoint']); ?></code> — آدرس جدید: <code>https://api.gapgpt.ir/v1/chat/completions</code></small>
+    <?php endif; ?>
+  </div>
+  <?php endif; ?>
+
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;">
+    <button type="button" id="apex-cron-fix" class="button button-apex" style="background:#0e7490;color:#fff;">🔧 ترمیم زمان‌بندی</button>
+    <button type="button" id="apex-cron-test" class="button" style="border-color:#0e7490;color:#0e7490;">▶️ اجرای فوری یک تیک</button>
+    <button type="button" id="apex-automation-pause" class="button" style="border-color:#dc2626;color:#dc2626;">⏸ توقف کل اتوماسیون</button>
+    <button type="button" id="apex-automation-resume" class="button" style="border-color:#059669;color:#059669;">▶️ روشن کردن همه</button>
+    <span id="apex-cron-result" style="font-weight:700;font-size:12px;"></span>
+  </div>
+</div>
+
 <div class="apex-card" style="margin-top:14px;">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
       <h3 style="margin:0;">📈 وضعیت کلی اتوماسیون</h3>
@@ -147,6 +207,21 @@ $rhythm = \ApexOmega\Core\ArtistManager::get_rhythm_settings();
       var enabled=qs('apex-autowatch-enabled')?.checked?1:0, threshold=parseInt(qs('apex-autowatch-threshold')?.value)||10000, minv=parseInt(qs('apex-autowatch-min')?.value)||500, maxv=parseInt(qs('apex-autowatch-max')?.value)||10000, batch=parseInt(qs('apex-autowatch-batch')?.value)||20, recent=parseInt(qs('apex-autowatch-recent')?.value)||60;
       var resEl=qs('apex-autowatch-result'); if(resEl) resEl.textContent='در حال ذخیره…';
       apexPost('apex_save_autowatch',{enabled:enabled,threshold:threshold,min_views:minv,max_views:maxv,batch:batch,only_recent_days:recent}).then(j=>{ if(j.success){ if(resEl){resEl.textContent='✅ '+j.data.message; resEl.style.color='#065f46';}} else if(resEl){resEl.textContent='❌ '+(j.data?.message||'خطا'); resEl.style.color='#991b1b';}}).catch(err=>{ if(resEl){resEl.textContent='❌ '+err; resEl.style.color='#991b1b';}}).finally(()=>{ btn.disabled=false; btn.textContent='💾 ذخیره نگهبان'; });
+    });
+    bindOnce('apex-cron-fix', function(btn){
+      btn.disabled=true; var o=btn.textContent; btn.textContent='در حال ترمیم…'; var resEl=qs('apex-cron-result');
+      apexPost('apex_cron_fix',{resume:1}).then(j=>{ if(j.success && resEl){ resEl.textContent='✅ '+j.data.message; resEl.style.color='#065f46'; setTimeout(()=>location.reload(), 900); } else if(resEl){ resEl.textContent='❌ '+(j.data?.message||'خطا'); resEl.style.color='#991b1b'; } }).catch(e=>{ if(resEl){ resEl.textContent='❌ '+e; resEl.style.color='#991b1b'; } }).finally(()=>{ btn.disabled=false; btn.textContent=o; });
+    });
+    bindOnce('apex-cron-test', function(btn){
+      btn.disabled=true; var o=btn.textContent; btn.textContent='در حال اجرا…'; var resEl=qs('apex-cron-result');
+      apexPost('apex_run_commentor_now',{}).then(j=>{ if(j.success && resEl){ var l=j.data.last||{}; resEl.textContent='✅ '+(l.posts||0)+' پست → '+(l.comments||0)+' کامنت'; resEl.style.color='#065f46'; } else if(resEl){ resEl.textContent='⚠️ اجرا شد ولی کامنتی اضافه نشد'; resEl.style.color='#92400e'; } }).catch(e=>{ if(resEl){ resEl.textContent='❌ '+e; resEl.style.color='#991b1b'; } }).finally(()=>{ btn.disabled=false; btn.textContent=o; setTimeout(()=>location.reload(), 1200); });
+    });
+    bindOnce('apex-automation-pause', function(btn){
+      if(!confirm('همهٔ موتورها (Evergreen، نگهبان پست تازه، کامنت) خاموش شوند؟')) return;
+      btn.disabled=true; apexPost('apex_automation_pause_all',{}).then(j=>{ if(j.success){ location.reload(); } }).finally(()=>{ btn.disabled=false; });
+    });
+    bindOnce('apex-automation-resume', function(btn){
+      btn.disabled=true; apexPost('apex_automation_resume_all',{}).then(j=>{ if(j.success){ location.reload(); } }).finally(()=>{ btn.disabled=false; });
     });
     bindOnce('apex-commentor-save', function(btn){
       btn.disabled=true; var o=btn.textContent; btn.textContent='ذخیره…';

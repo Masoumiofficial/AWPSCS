@@ -407,10 +407,12 @@ class ArtistManager {
             'body'=>wp_json_encode($payload, JSON_UNESCAPED_UNICODE),
             'timeout'=>12,
         ]);
-        if (is_wp_error($resp)) return null;
+        if (is_wp_error($resp)) { AI_Helper::note_failure('WP_Error: '.$resp->get_error_message()); return null; }
         $body = wp_remote_retrieve_body($resp);
         $data = json_decode($body, true);
         $content = $data['choices'][0]['message']['content'] ?? '';
+        if ($content === '') { AI_Helper::note_failure('پاسخ خالی از سرویس AI'); return null; }
+        AI_Helper::note_success();
         if (preg_match('/\d+/', $content, $m)) {
             $score = max(0,min(100,(int)$m[0]));
             set_transient($key, $score, 18 * HOUR_IN_SECONDS);
@@ -440,10 +442,12 @@ class ArtistManager {
             'body'=>wp_json_encode($payload, JSON_UNESCAPED_UNICODE),
             'timeout'=>12,
         ]);
-        if (is_wp_error($resp)) return null;
+        if (is_wp_error($resp)) { AI_Helper::note_failure('WP_Error: '.$resp->get_error_message()); return null; }
         $body = wp_remote_retrieve_body($resp);
         $data = json_decode($body, true);
         $content = $data['choices'][0]['message']['content'] ?? '';
+        if ($content === '') { AI_Helper::note_failure('پاسخ خالی از سرویس AI'); return null; }
+        AI_Helper::note_success();
         if (preg_match('/\d+/', $content, $m)) {
             $score = max(0,min(100,(int)$m[0]));
             set_transient($key, $score, 18 * HOUR_IN_SECONDS);
@@ -493,7 +497,7 @@ class ArtistManager {
             'body'=>wp_json_encode($payload, JSON_UNESCAPED_UNICODE),
             'timeout'=>25,
         ]);
-        if (is_wp_error($resp)) return ['success'=>false,'message'=>$resp->get_error_message()];
+        if (is_wp_error($resp)) { AI_Helper::note_failure('WP_Error: '.$resp->get_error_message()); return ['success'=>false,'message'=>$resp->get_error_message()]; }
 
         $body = wp_remote_retrieve_body($resp);
         $data = json_decode($body, true);
