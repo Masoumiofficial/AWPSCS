@@ -1944,6 +1944,11 @@ private static function fallback_text(int $weight, int $views, string $title = '
         $requested_count = max(1, min(500, $requested_count)); // 2.0 hourly: raised 60→500, final clamp by max_per_post below
         $settings = self::get_settings();
         $max_per_post = (int)$settings['max_per_post'];
+        // سقف ایمن تعداد پست در یک ریکوئست (جلوگیری از Timeout/۵۰۴ روی هاست اشتراکی)
+        $hard_cap = (int) apply_filters('apex_omega_comment_bulk_post_cap', 15);
+        if ($hard_cap > 0 && count($post_ids) > $hard_cap) {
+            $post_ids = array_slice(array_values($post_ids), 0, $hard_cap);
+        }
         // Check current count
         global $wpdb;
         $current = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->comments} WHERE comment_post_ID=%d AND comment_approved='1'", $post_id));
@@ -2021,6 +2026,10 @@ private static function fallback_text(int $weight, int $views, string $title = '
         $exec = apex_omega_generate_uuid();
         $user_id = get_current_user_id();
         $total = count($post_ids);
+        // محدودیت زمان و حافظه — نیمه‌کاره برگردد بهتر از Fatal/«خطای مهم» است
+        $t_start = microtime(true);
+        $soft_limit = (float) apply_filters('apex_omega_comment_bulk_seconds', 15.0);
+        $mem_limit  = (int) apply_filters('apex_omega_comment_bulk_mem_mb', 96);
         $applied_posts = 0;
         $applied_comments = 0;
         $skipped = 0;
@@ -2042,7 +2051,13 @@ private static function fallback_text(int $weight, int $views, string $title = '
             else $buckets['30+']++;
         }
         // پردازش هر پست
+        $timed_out = false;
         foreach ($post_ids as $pid) {
+            // اگر نزدیک سقف زمان/حافظه هستیم، بقیه را به اجرای بعدی بسپار
+            if ((microtime(true) - $t_start) > $soft_limit || (memory_get_usage(true) / 1048576) > $mem_limit) {
+                $timed_out = true;
+                break;
+            }
             $pid = (int)$pid;
             if (!$pid || !get_post($pid)) continue;
             // فیلتر only_zero
@@ -2147,6 +2162,7 @@ private static function fallback_text(int $weight, int $views, string $title = '
             'details'=>$details,
             'max_per_post'=>$max_per_post,
             'mode'=>$mode,
+            'timed_out'=>$timed_out,
             'message'=> $applied_comments ? "✅ {$applied_comments} کامنت به {$applied_posts} از {$total} آهنگ ({$pct_posts}٪) اضافه شد — میانگین {$avg_before} → {$avg_after}" : 'هیچ کامنتی اضافه نشد (همه به سقف رسیده یا فیلتر شدند)',
         ];
     }

@@ -1027,14 +1027,24 @@ class Ajax {
             'is_premium' => $is_premium,
         ]);
         if (is_array($res)) {
+            if (!empty($res['timed_out'])) {
+                // نیمه‌کاره ماند → باقی را برای تیک بعدی نگه دار
+                $done_ids = array_map(function ($d) { return (int)($d['post_id'] ?? 0); }, (array)($res['details'] ?? []));
+                $left = array_values(array_diff($batch_ids, $done_ids));
+                $remaining = array_merge($left, $remaining);
+                if ($remaining) update_option('apex_omega_comments_pending_ids', $remaining, false);
+            }
             $res['processed_posts'] = count($batch_ids);
             $res['remaining_posts'] = count($remaining);
             $res['total_posts'] = count($ids);
             $res['elapsed'] = round(microtime(true) - $t0, 1);
-            if ($remaining) {
+            if ($remaining && empty($res['timed_out'])) {
                 $res['message'] = ($res['message'] ?? '') . ' — ' . number_format_i18n(count($batch_ids))
                     . ' آهنگ در این اجرا پردازش شد؛ ' . number_format_i18n(count($remaining))
                     . ' آهنگ باقی مانده، دوباره دکمه را بزن (یا چند دقیقه صبر کن تا تیک خودکار ادامه دهد).';
+            } elseif ($remaining && !empty($res['timed_out'])) {
+                $res['message'] = ($res['message'] ?? '') . ' — زمان اجرا پر شد؛ ' . number_format_i18n(count($remaining))
+                    . ' آهنگ در صف ماند و در تیک بعدی (۵ دقیقه) خودکار ادامه می‌یابد.';
             }
         }
         if (empty($res['success'])) wp_send_json_error($res, 400);

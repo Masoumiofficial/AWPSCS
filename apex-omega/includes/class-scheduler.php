@@ -12,7 +12,7 @@ class Scheduler {
 
     public static function init(): void {
         add_filter('cron_schedules', [__CLASS__, 'add_cron_schedules']);
-        add_action(self::CRON_HOOK, [__CLASS__, 'tick']);
+        add_action(self::CRON_HOOK, [__CLASS__, 'safe_tick']); // خطا در کرون نباید صفحهٔ سایت را خراب کند
         add_action(self::COMMENT_HOOK, ['\\ApexOmega\\Core\\CommentGuardian', 'tick']);
         // پاکسازی قفل‌های منقضی روزانه
         add_action('apex_omega_cleanup', [Database::class, 'cleanup_expired_locks']);
@@ -101,6 +101,15 @@ class Scheduler {
      * آمار همان روزی که پنل را باز می‌کنی حرکت می‌کند (به‌جای انتظار بی‌پایان).
      */
     public static function maybe_self_heal_run(): void {
+        // ── چرا اینجا هیچ تیکی اجرا نمی‌شود؟ (توضیح مهم) ────────────────────────
+        // نسخهٔ ۲.۲.۲۹ در 'shutdown' یک تیک کامل می‌زد. ولی 'shutdown' در وردپرس پس از
+        // پایان ریکوئست اجرا می‌شود؛ اگر همان تیک به خطای PHP یا محدودیت زمانی هاست
+        // بخورد، بافر خروجی نیمه‌کاره پاک می‌شود و کاربر فقط «یک خطای مهم در این
+        // وب‌سایت وجود دارد» می‌بیند — دقیقاً همان چیزی که هنگام نصب ۲.۲.۲۹ رخ داد.
+        // حالا فقط اگر صریحاً از تنظیمات روشن شود (پیش‌فرض: خاموش) و با محافظ کامل.
+        $opt = get_option('apex_omega_self_heal', []);
+        $enabled = is_array($opt) ? !empty($opt['enabled']) : false;
+        if (!(bool) apply_filters('apex_omega_self_heal_tick_on_admin', $enabled)) return;
         if (!is_admin() || (function_exists('wp_doing_ajax') && wp_doing_ajax())) return;
         if (function_exists('wp_doing_cron') && wp_doing_cron()) return;
         if (function_exists('apex_omega_user_can_manage') && !apex_omega_user_can_manage()) return;
@@ -109,7 +118,10 @@ class Scheduler {
         if (get_transient('apex_omega_self_heal_lock')) return;
         set_transient('apex_omega_self_heal_lock', 1, 10 * MINUTE_IN_SECONDS);
         add_action('shutdown', function () {
-            @set_time_limit(120);
+            // خروجی صفحه نباید هرگز با این تیک خراب شود
+            while (ob_get_level() > 0) { @ob_end_flush(); }
+            @ignore_user_abort(true);
+            @set_time_limit(90);
             try { self::tick(); } catch (\Throwable $e) { error_log('[APEX Ω] self-heal tick: ' . $e->getMessage()); }
         }, 5);
     }
@@ -592,6 +604,30 @@ class Scheduler {
     }
 
     /**
+     * اجرای واقعی تیک از مسیر دستی/کرون با حفظ خروجی صفحه.
+     * هر خطا فقط لاگ می‌شود و هرگز به «خطای مهم» تبدیل نمی‌شود.
+     */
+    public static function safe_tick(): bool {
+        $level = ob_get_level();
+        @ignore_user_abort(true);
+        @set_time_limit(120);
+        try {
+            self::tick();
+            return true;
+        } catch (\Throwable $e) {
+            if (class_exists('\\ApexOmega\\Core\\Ajax') && method_exists('\\ApexOmega\\Core\\Ajax', 'log_runtime_error')) {
+                \ApexOmega\Core\Ajax::log_runtime_error($e, 'tick');
+            } else {
+                error_log('[APEX Ω] tick: ' . $e->getMessage());
+            }
+        } finally {
+            // فقط بافرهایی که خودمان باز کردیم را ببند
+            while (ob_get_level() > $level) { @ob_end_clean(); }
+        }
+        return false;
+    }
+
+    /**
      * «اجرای فوری» — همهٔ موتورها را همین حالا یک دور می‌زند، حتی اگر خاموش باشند؟
      * خیر: فقط موتورهای روشن. اما خروجی دقیق می‌گوید هر موتور چه کرد و اگر کاری نشد چرا.
      * برای موتور خاموش، در پیام نوشته می‌شود که با «روشن کردن همه» فعال شود.
@@ -604,7 +640,7 @@ class Scheduler {
         $h = Database::table_history();
         $has_h = ($wpdb->get_var("SHOW TABLES LIKE '$h'") === $h);
         $last_id = $has_h ? (int) $wpdb->get_var("SELECT MAX(id) FROM $h") : 0;
-        self::tick(); // تیک استاندارد + ثبت زمان اجرا
+        self::safe_tick(); // تیک استاندارد + ثبت زمان اجرا (خطا هرگز صفحهٔ سفید نمی‌دهد)
         if ($has_h) {
             $rows = $wpdb->get_results($wpdb->prepare(
                 "SELECT field_type, COUNT(*) AS c FROM $h WHERE id > %d GROUP BY field_type", $last_id

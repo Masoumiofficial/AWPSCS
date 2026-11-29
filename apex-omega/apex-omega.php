@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.2.30
+ * Version:           2.2.31
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('APEX_OMEGA_VERSION', '2.2.30');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.2.31');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -33,6 +33,67 @@ if (version_compare(PHP_VERSION, APEX_OMEGA_MIN_PHP, '<')) {
         echo '<div class="notice notice-error"><p>' . esc_html__('APEX Ω نیاز به PHP 7.4 یا بالاتر دارد.', 'apex-omega') . '</p></div>';
     });
     return;
+}
+
+/**
+ * ── محافظ «خطای مهم در این وب‌سایت» ──────────────────────────────────────────
+ * هر Fatal error (کمبود حافظه، تابع ناموجود، محدودیت هاست، باگ ناشناخته) در فایل
+ * جداگانهٔ محافظ ثبت می‌شود. اگر ۳ بار در ۱۰ دقیقه رخ دهد، افزونه خودش را برای
+ * ۳۰ دقیقه غیرفعال می‌کند و ادمین با یک کلیک (یا خودکار) دوباره روشن می‌شود —
+ * سایت هرگز برای ساعت‌ها با صفحهٔ خطا نمی‌ماند.
+ */
+if (!function_exists('apex_omega_fatal_guard')) {
+    function apex_omega_fatal_guard(): void {
+        static $done = false;
+        if ($done) return;
+        $done = true;
+        register_shutdown_function(function () {
+            $e = error_get_last();
+            if (!$e) return;
+            if (!in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) return;
+            $msg = (string)($e['message'] ?? '');
+            $file = (string)($e['file'] ?? '');
+            // فقط خطاهایی که به افزونه مربوط‌اند
+            if (strpos($file, 'apex-omega') === false && stripos($msg, 'apex') === false) return;
+            $data = get_option('apex_omega_fatal_log', []);
+            if (!is_array($data) || !isset($data['events'])) $data = ['events' => []];
+            $data['events'][] = ['at' => time(), 'msg' => substr($msg, 0, 240), 'file' => basename($file) . ':' . (int)($e['line'] ?? 0)];
+            $data['events'] = array_slice($data['events'], -15);
+            $data['last'] = end($data['events']);
+            $recent = array_filter($data['events'], function ($x) { return (time() - (int)$x['at']) < 600; });
+            if (count($recent) >= 3) {
+                $data['disabled_until'] = time() + 1800;
+                update_option('apex_omega_safe_mode', $data['disabled_until'], false);
+            }
+            update_option('apex_omega_fatal_log', $data, false);
+        });
+    }
+}
+if (!defined('APEX_OMEGA_SAFE_MODE')) apex_omega_fatal_guard();
+if (!defined('APEX_OMEGA_SAFE_MODE')) {
+    $__apex_safe_until = (int) get_option('apex_omega_safe_mode', 0);
+    if ($__apex_safe_until && $__apex_safe_until > time()) {
+        define('APEX_OMEGA_SAFE_MODE', true);
+        add_action('admin_notices', function () use ($__apex_safe_until) {
+            if (!current_user_can('manage_options')) return;
+            $log = get_option('apex_omega_fatal_log', []);
+            $last = is_array($log) && !empty($log['last']) ? $log['last'] : [];
+            echo '<div class="notice notice-error"><p><strong>APEX Ω:</strong> '
+                . esc_html('به دلیل چند خطای پیاپی، افزونه موقتاً در حالت ایمن است و کاری انجام نمی‌دهد. ')
+                . (!empty($last['msg']) ? '<code>' . esc_html($last['msg']) . '</code> <small>(' . esc_html($last['file'] ?? '') . ')</small> ' : '')
+                . '<a class="button button-small" href="' . esc_url(wp_nonce_url(admin_url('admin.php?apex_safe_off=1'), 'apex_safe_off')) . '">'
+                . esc_html('خاموش کردن حالت ایمن و فعال‌سازی مجدد') . '</a></p></div>';
+        });
+        add_action('admin_init', function () {
+            if (!empty($_GET['apex_safe_off']) && current_user_can('manage_options') && check_admin_referer('apex_safe_off')) {
+                delete_option('apex_omega_safe_mode');
+                delete_option('apex_omega_fatal_log');
+                wp_safe_redirect(admin_url('admin.php?page=apex-omega'));
+                exit;
+            }
+        });
+        return; // هیچ کلاسی لود نمی‌شود، هیچ قلابی ثبت نمی‌شود
+    }
 }
 
 require_once APEX_OMEGA_DIR . 'includes/helpers.php';

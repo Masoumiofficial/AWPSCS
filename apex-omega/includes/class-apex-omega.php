@@ -208,6 +208,18 @@ class Plugin {
             }
         }
 
+        // 🐞 آخرین Fatal Error ثبت‌شده توسط محافظ (فایل مستقل از لود افزونه)
+        if (apex_omega_user_can_manage() && empty($_GET['apex_err_dismiss'])) {
+            $flog = get_option('apex_omega_fatal_log', []);
+            $flast = is_array($flog) && !empty($flog['last']) ? $flog['last'] : [];
+            if (!empty($flast['msg']) && (time() - (int)($flast['at'] ?? 0)) < 7 * DAY_IN_SECONDS) {
+                echo '<div class="notice notice-error"><p><strong>APEX Ω — خطای مرگبار (Fatal):</strong> '
+                    . '<code>' . esc_html($flast['msg']) . '</code>'
+                    . ' <small>(' . esc_html($flast['file'] ?? '') . ' — ' . esc_html(human_time_diff((int)($flast['at'] ?? time()), time())) . ' پیش)</small>'
+                    . ' <a class="button button-small" href="' . esc_url(admin_url('admin.php?page=apex-omega-automation')) . '">' . esc_html__('پاک‌سازی و بررسی', 'apex-omega') . '</a></p></div>';
+            }
+        }
+
         // 🐞 آخرین خطای اجرایی (برای وقتی صفحهٔ «خطای مهم» می‌آید و به لاگ هاست دسترسی نداری)
         if (apex_omega_user_can_manage()) {
             $err = get_option('apex_omega_last_error', []);
