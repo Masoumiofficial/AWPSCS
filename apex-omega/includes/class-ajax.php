@@ -58,6 +58,7 @@ class Ajax {
             'apex_comment_stats_selected',
             'apex_cron_health',
             'apex_cron_fix',
+            'apex_run_tick',
             'apex_automation_pause_all',
             'apex_automation_resume_all',
         ];
@@ -116,6 +117,7 @@ class Ajax {
                 break;
             case 'apex_cron_health': self::cron_health(); break;
             case 'apex_cron_fix': self::cron_fix(); break;
+            case 'apex_run_tick': self::run_tick(); break;
             case 'apex_automation_pause_all': self::automation_pause_all(); break;
             case 'apex_automation_resume_all': self::automation_resume_all(); break;
             case 'apex_ai_suggest':
@@ -595,16 +597,50 @@ class Ajax {
         wp_send_json_success(\ApexOmega\Core\Scheduler::health());
     }
 
-    // یک کلیک: کرون را از نو بساز + (اگر خواسته شد) موتورها را ادامه بده
+    // یک کلیک: کرون را از نو بساز + موتورها را روشن کن + یک تیک واقعی بزن
     private static function cron_fix(): void {
+        @set_time_limit(120);
         \ApexOmega\Core\Scheduler::ensure_cron();
-        \ApexOmega\Core\Scheduler::mark_run();
         $resume = !empty($_POST['resume']);
         if ($resume) \ApexOmega\Core\Scheduler::resume_all();
+        // فقط زمان را ثبت نکن — یک دور واقعی هم بزن تا آمار همان حالا حرکت کند
+        $run = \ApexOmega\Core\Scheduler::run_all(1);
         wp_send_json_success([
-            'message' => 'زمان‌بندی دوباره ساخته شد' . ($resume ? ' و موتورها روشن شدند' : ''),
+            'message' => 'زمان‌بندی دوباره ساخته شد' . ($resume ? ' و موتورها روشن شدند' : '') . ' — ' . self::run_tick_summary($run),
+            'run'     => $run,
             'health'  => \ApexOmega\Core\Scheduler::health(),
         ]);
+    }
+
+    // «اجرای فوری یک تیک» — واقعاً موتورها را اجرا می‌کند (قبلاً فقط کامنت را صدا می‌زد)
+    private static function run_tick(): void {
+        @set_time_limit(180);
+        $big = !empty($_POST['deep']);
+        if ($big) {
+            add_filter('apex_omega_autowatch_batch', function () { return 120; }, 99);
+            add_filter('apex_omega_evergreen_batch', function () { return 80; }, 99);
+        }
+        $run = \ApexOmega\Core\Scheduler::run_all($big ? 2 : 1);
+        wp_send_json_success([
+            'message' => self::run_tick_summary($run),
+            'run'     => $run,
+            'health'  => \ApexOmega\Core\Scheduler::health(),
+        ]);
+    }
+
+    // پیام قابل‌فهم برای کاربر: چه چیزی عوض شد، و اگر نشد چرا
+    private static function run_tick_summary(array $run): string {
+        $fa = function ($n) { return function_exists('number_format_i18n') ? number_format_i18n($n) : (string)$n; };
+        $total = (int)($run['changed'] ?? 0);
+        if ($total > 0) {
+            $msg = $fa($total) . ' تغییر ثبت شد (بازدید: ' . $fa((int)$run['views']) . ' · امتیاز/رأی: ' . $fa((int)$run['casts']) . ' · کامنت: ' . $fa((int)$run['comments']) . ')';
+        } else {
+            $msg = 'هیچ تغییری ثبت نشد';
+        }
+        if (!empty($run['notes'])) {
+            $msg .= ' — ' . implode(' ', array_slice($run['notes'], 0, 3));
+        }
+        return $msg;
     }
 
     private static function automation_pause_all(): void {

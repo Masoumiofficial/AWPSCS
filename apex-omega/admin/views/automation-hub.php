@@ -11,7 +11,15 @@ $autowatch_last = get_option('apex_omega_autowatch_last_run', []);
 $commentor_last = get_option('apex_omega_commentor_last_run', []);
 $rhythm = \ApexOmega\Core\ArtistManager::get_rhythm_settings();
 $health = \ApexOmega\Core\Scheduler::health();
-$h_stalled = !empty($health['is_stalled']);
+$h_stalled = !empty($health['is_stalled']) || !empty($health['no_work']);
+$h_dead = !empty($health['is_dead']) || (!empty($health['no_work']) && $h_stalled);
+$h_rep = $health['report'] ?? ['views'=>['last'=>0,'hours_ago'=>-1,'days_ago'=>-1,'count_24h'=>0],'kksr'=>['last'=>0,'hours_ago'=>-1,'days_ago'=>-1,'count_24h'=>0],'comments'=>['last'=>0,'hours_ago'=>-1,'days_ago'=>-1,'count_24h'=>0],'reasons'=>[],'cooldown_left'=>0,'below_threshold'=>0,'eligible'=>0];
+$h_when = function (array $row): string {
+    if (empty($row['last'])) return 'هیچ‌وقت';
+    $d = (int)($row['days_ago'] ?? 0);
+    if ($d >= 2) return number_format_i18n($d) . ' روز پیش';
+    return $d === 1 ? 'دیروز' : (int) max(1, (int)$row['hours_ago']) . ' ساعت پیش';
+};
 $h_minutes = (int)$health['minutes_since_last_run'];
 $h_last = $h_minutes < 0 ? 'هیچ‌وقت' : ($h_minutes < 60 ? number_format_i18n($h_minutes) . ' دقیقه پیش' : number_format_i18n((int)round($h_minutes / 60)) . ' ساعت پیش');
 $h_next = $health['next_main'] ? date_i18n('H:i', $health['next_main'] + (int)(get_option('gmt_offset') * HOUR_IN_SECONDS)) : '—';
@@ -41,15 +49,34 @@ $h_next = $health['next_main'] ? date_i18n('H:i', $health['next_main'] + (int)(g
   </div>
 
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px;font-size:12px;">
-    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">آخرین اجرا<br><strong><?php echo esc_html($h_last); ?></strong></div>
-    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">اجرای بعدی<br><strong><?php echo esc_html($h_next); ?></strong></div>
-    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">تأخیر<br><strong><?php echo $health['overdue_main'] > 60 ? esc_html(number_format_i18n((int)round($health['overdue_main']/60)) . ' دقیقه') : 'ندارد'; ?></strong></div>
-    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">WP-Cron<br><strong><?php echo $health['cron_disabled'] ? '❌ غیرفعال (DISABLE_WP_CRON)' : '✅ فعال'; ?></strong></div>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">آخرین تیک<br><strong><?php echo esc_html($h_last); ?></strong></div>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">اجرای بعدی<br><strong><?php echo esc_html($h_next); ?></strong><?php if ($health['overdue_main'] > 300): ?><br><small style="color:#b91c1c;"><?php echo esc_html(number_format_i18n((int)round($health['overdue_main']/60)) . ' دقیقه گذشته'); ?></small><?php endif; ?></div>
+    <div style="background:<?php echo ($h_rep['views']['days_ago'] >= 2 || $h_rep['views']['days_ago'] < 0) ? '#fef2f2' : '#f0fdf4'; ?>;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">آخرین تغییر بازدید<br><strong><?php echo esc_html($h_when($h_rep['views'])); ?></strong><br><small style="color:#64748b;"><?php echo esc_html(number_format_i18n((int)$h_rep['views']['count_24h'])) ?> در ۲۴ ساعت</small></div>
+    <div style="background:<?php echo ($h_rep['kksr']['days_ago'] >= 2 || $h_rep['kksr']['days_ago'] < 0) ? '#fef2f2' : '#f0fdf4'; ?>;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">آخرین تغییر امتیاز<br><strong><?php echo esc_html($h_when($h_rep['kksr'])); ?></strong></div>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">آخرین کامنت<br><strong><?php echo esc_html($h_when($h_rep['comments'])); ?></strong></div>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">WP-Cron<br><strong><?php echo $health['cron_disabled'] ? '❌ غیرفعال' : '✅ فعال'; ?></strong><?php if (!empty($health['cron_lock'])): ?><br><small style="color:#b91c1c;">قفل doing_cron باز است</small><?php endif; ?></div>
+  </div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:#475569;">
+    <span class="apex-badge" style="background:<?php echo $ever_enabled?'#dcfce7':'#fee2e2'; ?>;">Evergreen: <?php echo $ever_enabled?'روشن':'خاموش'; ?></span>
+    <span class="apex-badge" style="background:<?php echo $aw_enabled?'#dcfce7':'#fee2e2'; ?>;">نگهبان تازه‌ها: <?php echo $aw_enabled?'روشن':'خاموش'; ?></span>
+    <span class="apex-badge" style="background:<?php echo $cm_enabled?'#dcfce7':'#fee2e2'; ?>;">کامنت: <?php echo $cm_enabled?'روشن':'خاموش'; ?></span>
+    <span class="apex-badge" style="background:#e0f2fe;">زیر آستانه: <?php echo esc_html(number_format_i18n((int)$h_rep['below_threshold'])); ?></span>
+    <span class="apex-badge" style="background:#fef3c7;">در کول‌داون: <?php echo esc_html(number_format_i18n((int)$h_rep['cooldown_left'])); ?></span>
   </div>
 
   <?php if ($h_stalled): ?>
   <div style="margin-top:10px;background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:10px;font-size:12px;color:#7f1d1d;line-height:1.9;">
     <strong>چرا آمار تغییر نمی‌کند؟</strong>
+    <?php if (!empty($health['no_work'])): ?>
+      <br>• <strong>هر سه موتور خاموش‌اند</strong> — حتی با کرون سالم هم آمار عوض نمی‌شود. دکمهٔ «روشن کردن همه» پایین همین کارت.
+    <?php endif; ?>
+    <?php if (!empty($health['cron_lock'])): ?>
+      <br>• قفل <code>doing_cron</code> از <?php echo esc_html(number_format_i18n((int)round((time() - (float)$health['cron_lock']) / 60))); ?> دقیقه پیش باز مانده؛ وردپرس تا پاک شدن آن کرون را اجرا نمی‌کند. دکمهٔ «ترمیم زمان‌بندی» پاکش می‌کند.
+    <?php endif; ?>
+    <?php foreach (($h_rep['reasons'] ?? []) as $r): ?>
+      <?php if (in_array($r['code'], ['autowatch_off','evergreen_off'], true) && !empty($health['no_work'])) continue; ?>
+      <br>• <?php echo esc_html($r['text']); ?>
+    <?php endforeach; ?>
     <?php if ($health['cron_disabled']): ?>
       <br>• در <code>wp-config.php</code> مقدار <code>DISABLE_WP_CRON</code> روی <code>true</code> است، پس وردپرس خودش کرون را صدا نمی‌زند. یا آن را <code>false</code> کنید، یا در سرور یک Cron واقعی روی <code>wp-cron.php</code> بگذارید (هر ۵ دقیقه).
     <?php endif; ?>
@@ -76,7 +103,7 @@ $h_next = $health['next_main'] ? date_i18n('H:i', $health['next_main'] + (int)(g
 
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;">
     <button type="button" id="apex-cron-fix" class="button button-apex" style="background:#0e7490;color:#fff;">🔧 ترمیم زمان‌بندی</button>
-    <button type="button" id="apex-cron-test" class="button" style="border-color:#0e7490;color:#0e7490;">▶️ اجرای فوری یک تیک</button>
+    <button type="button" id="apex-cron-test" class="button" style="border-color:#0e7490;color:#0e7490;font-weight:800;">▶️ اجرای فوری (بازدید + امتیاز + کامنت)</button>
     <button type="button" id="apex-automation-pause" class="button" style="border-color:#dc2626;color:#dc2626;">⏸ توقف کل اتوماسیون</button>
     <button type="button" id="apex-automation-resume" class="button" style="border-color:#059669;color:#059669;">▶️ روشن کردن همه</button>
     <span id="apex-cron-result" style="font-weight:700;font-size:12px;"></span>
@@ -213,8 +240,13 @@ $h_next = $health['next_main'] ? date_i18n('H:i', $health['next_main'] + (int)(g
       apexPost('apex_cron_fix',{resume:1}).then(j=>{ if(j.success && resEl){ resEl.textContent='✅ '+j.data.message; resEl.style.color='#065f46'; setTimeout(()=>location.reload(), 900); } else if(resEl){ resEl.textContent='❌ '+(j.data?.message||'خطا'); resEl.style.color='#991b1b'; } }).catch(e=>{ if(resEl){ resEl.textContent='❌ '+e; resEl.style.color='#991b1b'; } }).finally(()=>{ btn.disabled=false; btn.textContent=o; });
     });
     bindOnce('apex-cron-test', function(btn){
-      btn.disabled=true; var o=btn.textContent; btn.textContent='در حال اجرا…'; var resEl=qs('apex-cron-result');
-      apexPost('apex_run_commentor_now',{}).then(j=>{ if(j.success && resEl){ var l=j.data.last||{}; resEl.textContent='✅ '+(l.posts||0)+' پست → '+(l.comments||0)+' کامنت'; resEl.style.color='#065f46'; } else if(resEl){ resEl.textContent='⚠️ اجرا شد ولی کامنتی اضافه نشد'; resEl.style.color='#92400e'; } }).catch(e=>{ if(resEl){ resEl.textContent='❌ '+e; resEl.style.color='#991b1b'; } }).finally(()=>{ btn.disabled=false; btn.textContent=o; setTimeout(()=>location.reload(), 1200); });
+      btn.disabled=true; var o=btn.textContent; btn.textContent='⏳ در حال اجرای موتورها…'; var resEl=qs('apex-cron-result');
+      if(resEl){ resEl.textContent='⏳ اجرای همهٔ موتورها (بازدید/امتیاز/کامنت)…'; resEl.style.color='#0e7490'; }
+      apexPost('apex_run_tick',{deep:1}).then(j=>{
+        if(j.success && resEl){
+          var r=j.data.run||{}; resEl.textContent='✅ '+j.data.message; resEl.style.color = (r.changed>0?'#065f46':'#92400e');
+        } else if(resEl){ resEl.textContent='❌ '+(j.data?.message||j.data?.msg||'خطا در اجرا'); resEl.style.color='#991b1b'; }
+      }).catch(e=>{ if(resEl){ resEl.textContent='❌ '+e; resEl.style.color='#991b1b'; } }).finally(()=>{ btn.disabled=false; btn.textContent=o; setTimeout(()=>location.reload(), 2500); });
     });
     bindOnce('apex-automation-pause', function(btn){
       if(!confirm('همهٔ موتورها (Evergreen، نگهبان پست تازه، کامنت) خاموش شوند؟')) return;

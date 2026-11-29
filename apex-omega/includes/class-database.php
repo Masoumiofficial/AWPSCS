@@ -210,6 +210,14 @@ class Database {
         // پاکسازی قفل‌های منقضی
         $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE expires_at_gmt < %s", $now_gmt));
 
+        // اگر جدول قفل‌ها ساخته نشده باشد (مهاجرت نیمه‌کاره)، قفل را با transient بگیر
+        if ($wpdb->get_var("SHOW TABLES LIKE '$table'") !== $table) {
+            $tkey = 'apex_lock_' . md5($key);
+            if (get_transient($tkey)) return false;
+            set_transient($tkey, $owner, $ttl_seconds);
+            return true;
+        }
+
         // تلاش برای درج — 1.9.4 JOB-02: INSERT IGNORE برای جلوگیری از race دو process همزمان (خطای PK را سایلنت کن)
         $result = $wpdb->query($wpdb->prepare(
             "INSERT IGNORE INTO $table (lock_key, locked_at, locked_at_gmt, expires_at, expires_at_gmt, owner) VALUES (%s,%s,%s,%s,%s,%s)",
@@ -228,6 +236,10 @@ class Database {
         global $wpdb;
         $table = self::table_locks();
         $owner = get_transient('apex_lock_' . md5($key));
+        if ($owner && $wpdb->get_var("SHOW TABLES LIKE '$table'") !== $table) {
+            delete_transient('apex_lock_' . md5($key)); // قفل transient
+            return;
+        }
         if ($owner) {
             $wpdb->delete($table, ['lock_key' => $key, 'owner' => $owner]);
             delete_transient('apex_lock_' . md5($key));

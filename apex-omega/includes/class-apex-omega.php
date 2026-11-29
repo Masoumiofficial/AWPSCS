@@ -166,16 +166,38 @@ class Plugin {
         // ⏱ کرون مرده است؟ (این همان چیزی است که «چند روز هیچ تغییری نکرد» را توضیح می‌دهد)
         if (apex_omega_user_can_manage() && class_exists('\\ApexOmega\\Core\\Scheduler')) {
             $h = \ApexOmega\Core\Scheduler::health();
-            if (!empty($h['is_stalled'])) {
-                $url = admin_url('admin.php?page=apex-omega-automation');
+            $rep = $h['report'] ?? [];
+            $url = admin_url('admin.php?page=apex-omega-automation');
+            $outdated = (bool) apply_filters('apex_omega_show_stale_notice', !empty($h['is_stalled']));
+            if ($outdated) {
                 $why = [];
                 if ($h['cron_disabled']) $why[] = 'DISABLE_WP_CRON در wp-config روشن است';
                 if ($h['minutes_since_last_run'] < 0) $why[] = 'هیچ اجرای ثبت‌شده‌ای وجود ندارد';
                 elseif ($h['minutes_since_last_run'] > 45) $why[] = 'آخرین اجرا ' . number_format_i18n($h['minutes_since_last_run']) . ' دقیقه پیش';
                 if ($h['overdue_main'] > 1800) $why[] = 'زمان اجرای بعدی ' . number_format_i18n((int)round($h['overdue_main'] / 60)) . ' دقیقه گذشته';
-                echo '<div class="notice notice-error"><p><strong>APEX Ω:</strong> ' . esc_html__('زمان‌بندی متوقف شده — آمار به‌روزرسانی نمی‌شود.', 'apex-omega');
+                echo '<div class="notice notice-error"><p><strong>APEX Ω:</strong> ' . esc_html__('تیک زمان‌بندی عقب افتاده — آمار تا اجرای بعدی عوض نمی‌شود.', 'apex-omega');
                 if ($why) echo ' <small>(' . esc_html(implode(' · ', $why)) . ')</small>';
-                echo ' <a class="button button-small" href="' . esc_url($url) . '">' . esc_html__('بررسی سلامت کرون', 'apex-omega') . '</a></p></div>';
+                echo ' <a class="button button-small" href="' . esc_url($url) . '#apex-cron-fix">' . esc_html__('ترمیم و اجرای فوری', 'apex-omega') . '</a></p></div>';
+            }
+            // 🔴 موتورها خاموش‌اند — کرون سالم هم فایده ندارد
+            if (!empty($h['no_work'])) {
+                echo '<div class="notice notice-error"><p><strong>APEX Ω:</strong> '
+                    . esc_html__('هر سه موتور خودکار خاموش‌اند؛ تا روشن نشوند هیچ بازدید/امتیازی اضافه نمی‌شود.', 'apex-omega')
+                    . ' <a class="button button-small" href="' . esc_url($url) . '">' . esc_html__('روشن کردن همه', 'apex-omega') . '</a></p></div>';
+            }
+            // 📊 آخرین تغییر واقعی + دلیل توقف
+            if (!empty($h['is_dead']) || (!empty($rep['reasons']) && isset($rep['views']['days_ago']) && $rep['views']['days_ago'] >= 1)) {
+                $last = 'نامشخص';
+                if (!empty($rep['views']['last'])) {
+                    $d = (int)$rep['views']['days_ago'];
+                    $last = $d >= 2 ? number_format_i18n($d) . ' روز پیش' : number_format_i18n(max(1, (int)$rep['views']['hours_ago'])) . ' ساعت پیش';
+                }
+                echo '<div class="notice notice-warning"><p><strong>APEX Ω:</strong> ';
+                echo esc_html__('آخرین تغییر ثبت‌شده در بازدید: ', 'apex-omega') . '<strong>' . esc_html($last) . '</strong>';
+                if (!empty($rep['reasons'])) {
+                    echo '<br><small>' . esc_html(implode(' ', array_map(function ($r) { return $r['text']; }, $rep['reasons']))) . '</small>';
+                }
+                echo ' <a href="' . esc_url($url) . '">' . esc_html__('جزئیات', 'apex-omega') . '</a></p></div>';
             }
             $ai = $h['ai'];
             if (!empty($ai['down'])) {
