@@ -1,0 +1,2 @@
+[2026-12-01 13:07:08] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=front | user=4 | mem=82MB
+[2026-12-01 13:07:12] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=front | user=4 | mem=82MB
