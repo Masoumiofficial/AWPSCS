@@ -206,6 +206,49 @@ $h_next = $health['next_main'] ? date_i18n('H:i', $health['next_main'] + (int)(g
     </div>
   </div>
 
+  <?php
+  // 🩺 2.2.32 — «ردیاب خطای مهم»: دقیقاً بگو کجا مرد. بدون نیاز به لاگ هاست.
+  $tr_tail = \ApexOmega\Core\Trace::tail();
+  $tr_last = \ApexOmega\Core\Trace::last();
+  $tr_fatal = get_option('apex_omega_fatal_log', []);
+  $tr_fatal_last = is_array($tr_fatal) && !empty($tr_fatal['last']) ? $tr_fatal['last'] : [];
+  $tr_err = get_option('apex_omega_last_error', []);
+  ?>
+  <div class="apex-card" id="apex-trace" style="margin-top:14px; border-top:4px solid #7c3aed;">
+    <h3 style="margin:0;color:#7c3aed;">🩺 ردیاب خطا — اگر «خطای مهم» دیدی، اینجا دقیقاً می‌گوید کجا بود</h3>
+    <p style="margin:6px 0 0;color:#475569;font-size:12px;">
+      هر اجرای سنگین (افزودن کامنت، تیک، کرون) مراحلش را اینجا می‌نویسد. اگر اجرایی نیمه‌کاره بمیرد،
+      آخرین خطِ باقی‌مانده همان نقطهٔ خطاست — همان یک خط را برای پشتیبانی بفرست.
+    </p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:10px;">
+      <div style="background:#faf5ff;border:1px solid #ddd6fe;border-radius:10px;padding:10px;">
+        <strong style="color:#5b21b6;">آخرین مرحلهٔ ثبت‌شده</strong><br>
+        <small style="color:#6b7280;"><?php echo !empty($tr_last['at']) ? esc_html(human_time_diff((int)$tr_last['at'], time())) . ' پیش' : 'هنوز چیزی ثبت نشده'; ?></small>
+        <pre style="white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid #ede9fe;border-radius:8px;padding:8px;margin:6px 0 0;font-size:11px;max-height:120px;overflow:auto;"><?php echo esc_html($tr_last['line'] ?? '—'); ?></pre>
+      </div>
+      <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px;">
+        <strong style="color:#991b1b;">آخرین Fatal</strong><br>
+        <small style="color:#6b7280;"><?php echo !empty($tr_fatal_last['at']) ? esc_html(human_time_diff((int)$tr_fatal_last['at'], time())) . ' پیش' : 'هیچ Fatal ثبت نشده ✅'; ?></small>
+        <pre style="white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid #fee2e2;border-radius:8px;padding:8px;margin:6px 0 0;font-size:11px;max-height:120px;overflow:auto;"><?php echo esc_html(!empty($tr_fatal_last['msg']) ? $tr_fatal_last['msg'] . ' — ' . ($tr_fatal_last['file'] ?? '') : '—'); ?></pre>
+      </div>
+      <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:10px;">
+        <strong style="color:#9a3412;">آخرین خطای اجرایی</strong><br>
+        <small style="color:#6b7280;"><?php echo !empty($tr_err['at']) ? esc_html(human_time_diff((int)$tr_err['at'], time())) . ' پیش' : 'هیچ خطایی ثبت نشده ✅'; ?></small>
+        <pre style="white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid #ffedd5;border-radius:8px;padding:8px;margin:6px 0 0;font-size:11px;max-height:120px;overflow:auto;"><?php echo esc_html(!empty($tr_err['message']) ? $tr_err['message'] . ' — ' . ($tr_err['file'] ?? '') : '—'); ?></pre>
+      </div>
+    </div>
+    <details style="margin-top:10px;">
+      <summary style="cursor:pointer;color:#475569;font-size:12px;">نمایش ردپای کامل آخرین اجرا (حداکثر ۱۶۰۰ کاراکتر)</summary>
+      <pre style="white-space:pre-wrap;word-break:break-word;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px;font-size:11px;max-height:240px;overflow:auto;"><?php echo esc_html($tr_tail !== '' ? $tr_tail : '—'); ?></pre>
+    </details>
+    <p style="margin:8px 0 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <a class="button button-small" href="<?php echo esc_url(wp_nonce_url(add_query_arg('apex_trace_clear', '1'), 'apex_trace_clear')); ?>">🧹 پاک کردن ردپا</a>
+      <a class="button button-small" href="<?php echo esc_url(wp_nonce_url(add_query_arg('apex_ai_fast', '1'), 'apex_ai_fast')); ?>">⚡ روشن کردن «حالت بدون AI» (۶۰ دقیقه)</a>
+      <span style="color:#6b7280;font-size:11px;">اگر هنگام افزودن کامنت سایت کند/خطا می‌شود، این را بزن؛ همهٔ کامنت‌ها محلی ساخته می‌شوند.</span>
+      <span style="color:#6b7280;font-size:11px;">اگر ردپا خالی است یعنی از نسخهٔ ۲.۲.۳۲ هنوز اجرایی انجام نشده.</span>
+    </p>
+  </div>
+
   <div class="apex-card" style="margin-top:14px; border-top:4px solid #0e7490; background:#ecfeff;">
     <h3 style="margin:0;color:#0e7490;">🧠 چطور اصولی نگه داریم؟</h3>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:10px;">

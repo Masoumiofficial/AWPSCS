@@ -84,6 +84,9 @@ class Ajax {
             wp_send_json_error(['message' => 'نشانه امنیتی نامعتبر (nonce) — صفحه را رفرش کنید.'], 403);
         }
 
+        // 2.2.32: ردگیر — اگر همین اکشن با Fatal بمیرد، نامش در پنل می‌ماند
+        $GLOBALS['apex_t0'] = microtime(true);
+        \ApexOmega\Core\Trace::begin('ajax:' . $action);
         // هر خطای PHP/باگ در هندلر → پاسخ JSON خوانا (به‌جای صفحهٔ «خطای مهم در این وب‌سایت»)
         try {
         switch ($action) {
@@ -911,7 +914,9 @@ class Ajax {
         if (is_string($ids)) $ids = json_decode(stripslashes($ids), true) ?: explode(',', $ids);
         $ids = array_map('intval', (array)$ids);
         $clear = !empty($_POST['clear_first']);
+        \ApexOmega\Core\Trace::log('save_hits', ['n' => count($ids), 'clear' => $clear ? 1 : 0]);
         $res = \ApexOmega\Core\ArtistManager::save_hits($ids, $clear);
+        \ApexOmega\Core\Trace::log('save_hits:done', ['saved' => (int)($res['saved'] ?? 0)]);
         wp_send_json_success($res);
     }
     private static function suggest_hits(): void {
@@ -989,6 +994,8 @@ class Ajax {
         if (!in_array($mode, ['add','set'], true)) $mode = 'add';
         $only_zero = !empty($_POST['only_zero']);
         $is_premium = isset($_POST['is_premium']) ? (!empty($_POST['is_premium']) ? true : false) : null;
+        // 2.2.32: AI در افزودن گروهی پیش‌فرض خاموش است (تند و بدون ریسک Timeout)
+        $use_ai = !empty($_POST['use_ai']);
         // فیلتر منبع: selected-works (پیش‌فرض) یا همه فیلتر فعلی؟
         $source = isset($_POST['source_ids']) ? sanitize_text_field($_POST['source_ids']) : 'selected';
         $ids = [];
@@ -1002,11 +1009,20 @@ class Ajax {
         }
         if (empty($ids)) wp_send_json_error(['message'=>'هیچ پستی در دسته selected-works یافت نشد.'], 400);
         @set_time_limit(300);
+        // 2.2.32: ردگیر — اگر ریکوئست بمیرد، آخرین مرحله در پنل می‌ماند
+        $GLOBALS['apex_t0'] = microtime(true);
+        \ApexOmega\Core\Trace::begin('ajax:apply_comments_selected posts=' . count($ids));
+        // پست‌های نیمه‌کارهٔ اجرای قبلی اول صف را می‌گیرند (هیچ پیشرفتی دور ریخته نمی‌شود)
+        $prev_pending = get_option('apex_omega_comments_pending_ids', []);
+        if (is_array($prev_pending) && $prev_pending) {
+            $prev_pending = array_values(array_filter(array_map('intval', $prev_pending)));
+            $ids = array_values(array_unique(array_merge($prev_pending, $ids)));
+        }
         // بودجهٔ زمانی نرم: اگر تعداد پست‌ها زیاد است، هر بار فقط بخشی پردازش شود
         // تا ریکوئست با ۵۰۴/Timeout نکشد (که صفحهٔ «خطای مهم» می‌دهد).
         $t0 = microtime(true);
         $per_post = max(1, $max);
-        $budget = 18.0; // ثانیه — محافظه‌کارانه برای هاست‌های اشتراکی
+        $budget = (float) apply_filters('apex_omega_comment_ajax_seconds', 18.0); // ثانیه — محافظه‌کارانه برای هاست‌های اشتراکی
         $cap_by_budget = (int) max(3, floor($budget / (0.35 + 0.06 * $per_post)));
         $batch_ids = $ids;
         $remaining = [];
@@ -1019,13 +1035,16 @@ class Ajax {
         }
         update_option('apex_omega_comments_pending_opts', [
             'min' => $min, 'max' => $max, 'mode' => $mode,
-            'only_zero' => $only_zero, 'is_premium' => $is_premium,
+            'only_zero' => $only_zero, 'is_premium' => $is_premium, 'use_ai' => $use_ai,
         ], false);
+        \ApexOmega\Core\Trace::log('ajax:batch', ['n' => count($batch_ids), 'cap' => $cap_by_budget, 'min' => $min, 'max' => $max]);
         $res = \ApexOmega\Core\CommentGuardian::bulk_apply_to_ids($batch_ids, $min, $max, [
             'mode' => $mode,
             'only_zero' => $only_zero,
             'is_premium' => $is_premium,
+            'use_ai' => $use_ai,
         ]);
+        \ApexOmega\Core\Trace::log('ajax:batch-returned', ['comments' => (int)($res['applied_comments'] ?? 0)]);
         if (is_array($res)) {
             if (!empty($res['timed_out'])) {
                 // نیمه‌کاره ماند → باقی را برای تیک بعدی نگه دار

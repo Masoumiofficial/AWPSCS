@@ -15,6 +15,49 @@ class Admin {
         add_action('admin_menu', [$this, 'menus']);
         add_action('admin_enqueue_scripts', [$this, 'assets']);
         add_action('admin_init', [$this, 'register_settings']);
+        // 2.2.32: ابزارهای عیب‌یابی در پیشخوان (بدون نیاز به لاگ هاست)
+        add_action('admin_init', [$this, 'handle_debug_actions']);
+        // ثبت نام صفحه پیش از رندر — اگر رندر با Fatal بمیرد، همین خط مدرک است
+        add_action('in_admin_header', function () {
+            $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : (isset($GLOBALS['pagenow']) ? (string) $GLOBALS['pagenow'] : '');
+            \ApexOmega\Core\Trace::log('admin-page:' . $page);
+        }, 1);
+    }
+
+    /**
+     * 2.2.32: هر صفحهٔ افزونه داخل try/catch رندر می‌شود.
+     * قبلاً اگر وسط رندر یک صفحه خطای PHP رخ می‌داد، کاربر فقط صفحهٔ
+     * «یک خطای مهم در این وب‌سایت وجود دارد» را می‌دید و هیچ سرنخی نداشت.
+     * حالا صفحه باز می‌ماند، منوی وردپرس سالم است و پیام دقیق خطا + فایل:خط
+     * همان‌جا نشان داده می‌شود.
+     */
+    private function page(string $method): callable {
+        return function () use ($method) {
+            try {
+                $this->$method();
+            } catch (\Throwable $e) {
+                \ApexOmega\Core\Trace::log('render-fail:' . $method, ['err' => $e->getMessage(), 'at' => basename($e->getFile()) . ':' . $e->getLine()]);
+                if (function_exists('apex_omega_user_can_manage') === false || !apex_omega_user_can_manage()) return;
+                echo '<div class="wrap"><div class="notice notice-error"><p><strong>APEX Ω — خطا در نمایش این صفحه:</strong> '
+                    . esc_html($e->getMessage()) . ' <small>(' . esc_html(basename($e->getFile()) . ':' . $e->getLine()) . ')</small></p>'
+                    . '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=apex-omega-automation')) . '">رفتن به کارت «ردیاب خطا»</a></p></div></div>';
+            }
+        };
+    }
+
+    /** پاک کردن ردپا / روشن کردن حالت بدون AI — از کارت «ردیاب خطا» */
+    public function handle_debug_actions(): void {
+        if (!current_user_can('manage_options')) return;
+        if (!empty($_GET['apex_trace_clear']) && check_admin_referer('apex_trace_clear')) {
+            \ApexOmega\Core\Trace::clear();
+            wp_safe_redirect(admin_url('admin.php?page=apex-omega-automation&apex_done=trace'));
+            exit;
+        }
+        if (!empty($_GET['apex_ai_fast']) && check_admin_referer('apex_ai_fast')) {
+            \ApexOmega\Core\AI_Helper::set_fast_mode(3600);
+            wp_safe_redirect(admin_url('admin.php?page=apex-omega-automation&apex_done=fast'));
+            exit;
+        }
     }
 
     public function menus(): void {
@@ -23,7 +66,7 @@ class Admin {
             'آمار پیشرفته',
             'apex_manage_statistics',
             'apex-omega',
-            [$this, 'render_dashboard'],
+            $this->page('render_dashboard'),
             'dashicons-chart-bar',
             58
         );
@@ -33,7 +76,7 @@ class Admin {
             'داشبورد',
             'apex_manage_statistics',
             'apex-omega',
-            [$this, 'render_dashboard']
+            $this->page('render_dashboard')
         );
         add_submenu_page(
             'apex-omega',
@@ -41,7 +84,7 @@ class Admin {
             'توزیع هوشمند',
             'apex_manage_statistics',
             'apex-omega-tier',
-            [$this, 'render_tier']
+            $this->page('render_tier')
         );
         add_submenu_page(
             'apex-omega',
@@ -49,7 +92,7 @@ class Admin {
             'هنرمندان',
             'apex_manage_statistics',
             'apex-omega-artists',
-            [$this, 'render_artists']
+            $this->page('render_artists')
         );
         add_submenu_page(
             'apex-omega',
@@ -57,7 +100,7 @@ class Admin {
             'اتوماسیون',
             'apex_manage_statistics',
             'apex-omega-automation',
-            [$this, 'render_automation']
+            $this->page('render_automation')
         );
         add_submenu_page(
             'apex-omega',
@@ -65,7 +108,7 @@ class Admin {
             'همگام‌سازی',
             'apex_manage_statistics',
             'apex-omega-weight-sync',
-            [$this, 'render_weight_sync']
+            $this->page('render_weight_sync')
         );
         add_submenu_page(
             'apex-omega',
@@ -73,7 +116,7 @@ class Admin {
             'آثار منتخب',
             'apex_manage_statistics',
             'apex-omega-hits',
-            [$this, 'render_hits']
+            $this->page('render_hits')
         );
         add_submenu_page(
             'apex-omega',
@@ -81,7 +124,7 @@ class Admin {
             'آنالیتیکس',
             'apex_manage_statistics',
             'apex-omega-analytics',
-            [$this, 'render_analytics']
+            $this->page('render_analytics')
         );
         add_submenu_page(
             'apex-omega',
@@ -89,7 +132,7 @@ class Admin {
             'ویرایش گروهی',
             'apex_manage_statistics',
             'apex-omega-bulk',
-            [$this, 'render_bulk']
+            $this->page('render_bulk')
         );
         add_submenu_page(
             'apex-omega',
@@ -97,7 +140,7 @@ class Admin {
             'تاریخچه',
             'apex_manage_statistics',
             'apex-omega-history',
-            [$this, 'render_history']
+            $this->page('render_history')
         );
         add_submenu_page(
             'apex-omega',
@@ -105,7 +148,7 @@ class Admin {
             'تنظیمات',
             'manage_options',
             'apex-omega-settings',
-            [$this, 'render_settings']
+            $this->page('render_settings')
         );
         add_submenu_page(
             'apex-omega',
@@ -113,7 +156,7 @@ class Admin {
             'راهنما',
             'apex_manage_statistics',
             'apex-omega-help',
-            [$this, 'render_help']
+            $this->page('render_help')
         );
     }
 

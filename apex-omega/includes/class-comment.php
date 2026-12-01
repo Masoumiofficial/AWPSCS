@@ -1076,11 +1076,11 @@ class CommentGuardian {
      * متن یکتا برای همین پست — به‌جای چسباندن عدد تصادفی به انتهای کامنت،
      * دوباره تولید می‌کند و اگر نتوانست، رشتهٔ خالی برمی‌گرداند (کامنت تکراری نگذار).
      */
-    public static function unique_text(int $post_id, string $artist, string $title, int $weight, int $views, bool $is_premium = false, int $tries = 6): string {
+    public static function unique_text(int $post_id, string $artist, string $title, int $weight, int $views, bool $is_premium = false, int $tries = 6, bool $allow_ai = true): string {
         global $wpdb;
         $tries = max(1, min(12, $tries));
         for ($n = 0; $n < $tries; $n++) {
-            $txt = self::generate_text($post_id, $artist, $title, $weight, $views, $is_premium);
+            $txt = self::generate_text($post_id, $artist, $title, $weight, $views, $is_premium, $allow_ai);
             $txt = trim((string)$txt);
             if ($txt === '') continue;
             $exists = (int) $wpdb->get_var($wpdb->prepare(
@@ -1092,7 +1092,7 @@ class CommentGuardian {
         return '';
     }
 
-    public static function generate_text(int $post_id, string $artist, string $title, int $weight, int $views, bool $is_premium = false): string {
+    public static function generate_text(int $post_id, string $artist, string $title, int $weight, int $views, bool $is_premium = false, bool $allow_ai = true): string {
         $orig_weight = $weight; $orig_views = $views;
         // منتخب ویژه — وزن موثر 95 برای پرفکت بودن (حتی اگر خواننده نوپا باشد)
         if ($is_premium) { $weight = max($weight, 95); $views = max($views, 800000); }
@@ -1107,7 +1107,7 @@ class CommentGuardian {
         $clean = self::clean_song_title($title, $artist);
         // 35% AI (با لحن جدید طبیعی) ، 65% fallback محلی غیرتکراری
         // اگر سرویس AI خراب است، وقت تیک را با ۳۵٪ درخواست‌های شکست‌خورده هدر نده
-        $ai_alive = !(class_exists('\ApexOmega\Core\AI_Helper') && \ApexOmega\Core\AI_Helper::is_service_down());
+        $ai_alive = $allow_ai && !(class_exists('\ApexOmega\Core\AI_Helper') && (\ApexOmega\Core\AI_Helper::is_service_down() || \ApexOmega\Core\AI_Helper::fast_mode_active()));
         $use_ai = $ai_alive && (mt_rand(1,100) <= 35);
         $txt = null;
         if ($use_ai) $txt = self::generate_via_ai($artist, $clean, $weight, $views, $post_age_days, $post_id);
@@ -1190,24 +1190,62 @@ class CommentGuardian {
     private static function recent_key(): string { return 'apex_omega_recent_comments'; }
     private static function is_recent_duplicate(string $txt, int $post_id): bool {
         $key = self::recent_key();
-        $list = get_option($key, []);
+        // بافر حافظه‌ای (2.2.32) — بدون آن هر کامنت یک SELECT روی option می‌زد
+        $list = $GLOBALS['apex_recent_buf'][$key] ?? get_option($key, []);
         if (!is_array($list)) $list = [];
         $hash = md5(trim($txt));
         if (in_array($hash, $list, true)) return true;
-        // همچنین چک داخل همین پست 24ساعت (قدیمی)
+        // 2.2.32: اگر بافر از قبل با متن‌های اخیر دیتابیس پر شده باشد، این کوئری
+        // لازم نیست. قبلاً هر کامنت یک SELECT روی جدول کامنت‌ها می‌زد.
+        if (!empty($GLOBALS['apex_recent_primed'])) return false;
         global $wpdb;
         $dup = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->comments} WHERE comment_post_ID=%d AND comment_content=%s AND comment_date_gmt >= %s", $post_id, $txt, gmdate('Y-m-d H:i:s', time() - DAY_IN_SECONDS)));
         return !empty($dup);
     }
     private static function remember_text(string $txt): void {
+        // 2.2.32: نوشتن در دیتابیس به تعویق می‌افتد. قبلاً هر کامنت یک
+        // update_option داشت؛ برای ۵۰ پست × ۲۰ کامنت یعنی ۱۰۰۰ کوئری نوشتن
+        // پشت‌سرهم که روی هاست اشتراکی یا Timeout می‌دهد یا Fatal. حالا در
+        // حافظه جمع می‌شود و یک‌بار در پایان ریکوئست ذخیره می‌شود.
         $key = self::recent_key();
-        $list = get_option($key, []);
-        if (!is_array($list)) $list = [];
-        $hash = md5(trim($txt));
-        array_unshift($list, $hash);
-        // 1000 متن اخیر (قبلاً ۲۰۰) — تنوع بیشتر، تکرار کمتر
+        if (!isset($GLOBALS['apex_recent_buf']) || !is_array($GLOBALS['apex_recent_buf'])) $GLOBALS['apex_recent_buf'] = [];
+        if (!empty($GLOBALS['apex_recent_buf'][$key]) && is_array($GLOBALS['apex_recent_buf'][$key])) {
+            $list = $GLOBALS['apex_recent_buf'][$key];
+        } else {
+            $list = get_option($key, []);
+            if (!is_array($list)) $list = [];
+        }
+        array_unshift($list, md5(trim($txt)));
         $list = array_slice(array_unique($list), 0, 1000);
-        update_option($key, $list, false);
+        $GLOBALS['apex_recent_buf'][$key] = $list;
+        if (empty($GLOBALS['apex_recent_flush'])) {
+            $GLOBALS['apex_recent_flush'] = true;
+            // اولویت ۹۹۹: بعد از همهٔ کارها، حتی اگر ریکوئست نیمه‌کاره تمام شود
+            add_action('shutdown', function () {
+                $buf = $GLOBALS['apex_recent_buf'] ?? [];
+                if (!is_array($buf)) return;
+                foreach ($buf as $k => $v) update_option($k, $v, false);
+            }, 999);
+        }
+    }
+
+    /** 2.2.32: بارگذاری یک‌بارهٔ متن‌های اخیر در حافظه — به‌جای هزاران SELECT */
+    private static function prime_recent_buffer(): void {
+        if (!empty($GLOBALS['apex_recent_primed'])) return;
+        global $wpdb;
+        $key = self::recent_key();
+        $hashes = (array) get_option($key, []);
+        $rows = (array) $wpdb->get_col("SELECT comment_content FROM {$wpdb->comments} ORDER BY comment_id DESC LIMIT 1000");
+        $new = [];
+        foreach ($rows as $row) {
+            $h = md5(trim((string) $row));
+            if ($h !== '') $new[$h] = true;
+        }
+        $merged = array_values(array_unique(array_merge(array_map('strval', $hashes), array_keys($new))));
+        $GLOBALS['apex_recent_buf'][$key] = array_slice($merged, 0, 1000);
+        update_option($key, $GLOBALS['apex_recent_buf'][$key], false);
+        $GLOBALS['apex_recent_primed'] = true;
+        Trace::log('recent:primed', ['db' => count($rows), 'opt' => count($hashes)]);
     }
 
     private static function generate_via_ai(string $artist, string $title, int $weight, int $views, ?float $post_age_days = null, int $post_id = 0): ?string {
@@ -2018,6 +2056,12 @@ private static function fallback_text(int $weight, int $views, string $title = '
         if ($count_max) $count_max = max($count_min, min(500, $count_max));
         else $count_max = $count_min;
         $mode = $options['mode'] ?? 'add'; // add|set
+        // 2.2.32: در ریکوئست دسته‌ای، AI به‌صورت پیش‌فرض خاموش است.
+        // دلیل: هر درخواست به GapGPT تا ۲۰ ثانیه می‌تواند معطل بماند؛ روی هاست
+        // اشتراکی ۱۵ پست × حتی ۳ کامنت × ۲۰ ثانیه = قطعاً 504/Timeout و
+        // همان «خطای مهم». متن محلی از استخر فارسی ساخته می‌شود (کیفیت بالاست)
+        // و هیچ درخواست شبکه‌ای ندارد.
+        $use_ai = array_key_exists('use_ai', $options) ? !empty($options['use_ai']) : true;
         $only_zero = !empty($options['only_zero']);
         $is_premium_opt = $options['is_premium'] ?? null; // null=auto by is_premium_selected
         $settings = self::get_settings();
@@ -2051,15 +2095,23 @@ private static function fallback_text(int $weight, int $views, string $title = '
             else $buckets['30+']++;
         }
         // پردازش هر پست
+        self::prime_recent_buffer();
         $timed_out = false;
+        $started_trace = false;
+        $ai_calls = 0;
+        $ai_call_cap = (int) apply_filters('apex_omega_comment_ai_calls_per_request', 3);
         foreach ($post_ids as $pid) {
             // اگر نزدیک سقف زمان/حافظه هستیم، بقیه را به اجرای بعدی بسپار
             if ((microtime(true) - $t_start) > $soft_limit || (memory_get_usage(true) / 1048576) > $mem_limit) {
                 $timed_out = true;
+                Trace::log('bulk:stop-budget', ['t' => round(microtime(true) - $t_start, 1), 'mem' => round(memory_get_usage(true) / 1048576)]);
                 break;
             }
             $pid = (int)$pid;
             if (!$pid || !get_post($pid)) continue;
+            // 2.2.32: ردگیر — اگر ریکوئست همین‌جا بمیرد، «start» بدون «done»
+            // در پنل می‌ماند و دقیقاً همان پست را نشان می‌دهد.
+            Trace::post($pid, 'post:start');
             // فیلتر only_zero
             $cur = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->comments} WHERE comment_post_ID=%d AND comment_approved='1'", $pid));
             if ($only_zero && $cur > 0) { $skipped++; continue; }
@@ -2084,11 +2136,17 @@ private static function fallback_text(int $weight, int $views, string $title = '
             $is_premium = $is_premium_opt !== null ? (bool)$is_premium_opt : \ApexOmega\Core\ArtistManager::is_premium_selected($pid);
             // comment_status باز (بدون تغییر post_modified)
             apex_omega_ensure_comments_open((int)$pid);
+            // 2.2.32: فقط در سناریوی دسته‌ای، کامنت‌ها را در پایان ریکوئست ببند
+            // (قبلاً روی همین هوک shutdown فیلتر بسته می‌شد و کامنت‌های خودمان
+            //  هم ممکن بود بسته شوند) — خروجی صفحه هم دست‌نخورده می‌ماند.
+            if (apex_omega_close_after_batch_enabled() && !empty($GLOBALS['apex_omega_opened_posts'])) apex_omega_close_opened_comments();
             $inserted = 0;
             for ($i=0; $i < $need; $i++) {
                 if ($cur + $inserted >= $max_per_post) break;
                 $who = self::generate_name();
-                $text = self::unique_text($pid, $artist_name, $title, $weight, $cur_views, $is_premium);
+                $allow_ai_now = $use_ai && ($ai_calls < $ai_call_cap);
+                if ($allow_ai_now) $ai_calls++;
+                $text = self::unique_text($pid, $artist_name, $title, $weight, $cur_views, $is_premium, 6, $allow_ai_now);
                 if ($text === '') continue;
                 $comment_time_gmt = self::comment_time_gmt($pid, 72);
                 $comment_time = get_date_from_gmt($comment_time_gmt, 'Y-m-d H:i:s');
@@ -2110,21 +2168,27 @@ private static function fallback_text(int $weight, int $views, string $title = '
                 if ($cid && !is_wp_error($cid)) {
                     add_comment_meta($cid, '_apex_commentor', 1, true);
                     add_comment_meta($cid, '_apex_weight', $weight, true);
-                    wp_update_comment_count($pid);
+                    // 2.2.32: شمارش و لاگ به تعویق می‌افتد — قبلاً هر کامنت یک
+                    // شمارش کامل جدول + یک INSERT تاریخچه می‌زد؛ برای صدها کامنت
+                    // همین باعث ۵۰۴/Timeout و صفحهٔ «خطای مهم» می‌شد.
                     $inserted++;
-                    \ApexOmega\Core\History::log($pid, 'comment', $cur, $cur + $inserted, 'bulk_comment_selected', $user_id, $exec, null, ['author'=>$who['author'],'weight'=>$weight,'requested'=>$need,'is_premium'=>$is_premium]);
+                    $GLOBALS['apex_deferred_comments'][$pid] = (int)($GLOBALS['apex_deferred_comments'][$pid] ?? 0) + 1;
                 }
-                usleep(20000);
+                usleep(5000);
             }
             if ($inserted > 0) {
                 update_post_meta($pid, self::META_LAST, current_time('mysql', true));
                 update_post_meta($pid, self::META_COUNT, (int)get_post_meta($pid, self::META_COUNT, true) + $inserted);
+                wp_update_comment_count($pid);
+                // یک ردیف تاریخچه برای کل این پست (قبلاً به‌ازای هر کامنت)
+                \ApexOmega\Core\History::log($pid, 'comment', $cur, $cur + $inserted, 'bulk_comment_selected', $user_id, $exec, null, ['added'=>$inserted,'requested'=>$need,'is_premium'=>$is_premium,'exec'=>$exec]);
                 $applied_posts++;
                 $applied_comments += $inserted;
                 $details[] = ['post_id'=>$pid,'before'=>$cur,'added'=>$inserted,'after'=>$cur+$inserted];
             } else {
                 $skipped++;
             }
+            Trace::post($pid, 'post:done');
         }
         if ($applied_comments > 0) {
             update_option('apex_omega_commentor_last_run', ['at'=>current_time('mysql', true),'posts'=>$applied_posts,'comments'=>$applied_comments,'exec'=>$exec,'bulk_selected'=>true], false);
@@ -2141,6 +2205,7 @@ private static function fallback_text(int $weight, int $views, string $title = '
             elseif ($cur <= 30) $after_buckets['16-30']++;
             else $after_buckets['30+']++;
         }
+        Trace::log('bulk:done', ['posts' => $applied_posts, 'comments' => $applied_comments, 'left' => $timed_out ? 'yes' : 'no']);
         $pct_posts = $total ? round($applied_posts / $total * 100, 1) : 0;
         $avg_before = $total ? round($before_total / $total, 1) : 0;
         $avg_after = $total ? round($after_total / $total, 1) : 0;
@@ -2188,7 +2253,16 @@ private static function fallback_text(int $weight, int $views, string $title = '
             'mode' => $opts['mode'] ?? 'add',
             'only_zero' => !empty($opts['only_zero']),
             'is_premium' => $opts['is_premium'] ?? null,
+            'use_ai' => !empty($opts['use_ai']),
         ]);
+        // اگر همین تیک هم نیمه‌کاره ماند، باقی همان دسته به ابتدای صف برگردد
+        // (هیچ پیشرفتی دور ریخته نمی‌شود) — 2.2.32
+        if (!empty($res['timed_out'])) {
+            $done_ids = array_map(function ($d) { return (int)($d['post_id'] ?? 0); }, (array)($res['details'] ?? []));
+            $left_here = array_values(array_diff($chunk_ids, $done_ids));
+            $rest = array_values(array_unique(array_merge($left_here, $rest)));
+            if ($rest) update_option('apex_omega_comments_pending_ids', $rest, false);
+        }
         return ['done' => (int)($res['applied_comments'] ?? 0), 'posts' => count($chunk_ids), 'left' => count($rest)];
     }
 

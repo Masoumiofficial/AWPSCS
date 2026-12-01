@@ -72,6 +72,33 @@ class AI_Helper {
         return (time() - (int)$f['at'] < 6 * HOUR_IN_SECONDS) && $fails >= 3;
     }
 
+    /*
+     * 2.2.32 — «مسیر همیشه سریع» برای حجم‌های بالا.
+     * اگر کاربر در عملیات دسته‌ای بدون AI را انتخاب کند (یا موارد زیر را رد کند)،
+     * حتی یک درخواست شبکه هم زده نمی‌شود؛ چون روی هاست اشتراکی هر درخواست
+     * بیرونی می‌تواند کل ریکوئست را به Timeout/504 بکشاند.
+     */
+    const FAST_FLAG = 'apex_omega_ai_fast_until';
+
+    public static function set_fast_mode(int $seconds = 3600): void {
+        update_option(self::FAST_FLAG, time() + max(60, $seconds), false);
+        self::note_failure('حالت سریع (بدون AI) روشن شد — قبل از هر درخواست بررسی می‌شود.');
+        // fails=3 را دستی ست کن تا is_service_down() بلافاصله true شود
+        $prev = get_option('apex_omega_ai_last_failure', []);
+        $prev['fails'] = max(3, (int)($prev['fails'] ?? 0));
+        $prev['at'] = time();
+        update_option('apex_omega_ai_last_failure', $prev, false);
+    }
+
+    public static function fast_mode_active(): bool {
+        return (int) get_option(self::FAST_FLAG, 0) > time();
+    }
+
+    public static function clear_fast_mode(): void {
+        delete_option(self::FAST_FLAG);
+        delete_option('apex_omega_ai_last_failure');
+    }
+
     private static function is_allowed_endpoint(string $url): bool {
         $host = parse_url($url, PHP_URL_HOST);
         if (!$host) return false;
