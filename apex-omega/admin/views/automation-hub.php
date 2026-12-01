@@ -264,6 +264,9 @@ $h_next = $health['next_main'] ? date_i18n('H:i', $health['next_main'] + (int)(g
       <a class="button button-small" href="<?php echo esc_url(wp_nonce_url(add_query_arg('apex_ai_fast', '1'), 'apex_ai_fast')); ?>">⚡ روشن کردن «حالت بدون AI» (۶۰ دقیقه)</a>
       <span style="color:#6b7280;font-size:11px;">اگر هنگام افزودن کامنت سایت کند/خطا می‌شود، این را بزن؛ همهٔ کامنت‌ها محلی ساخته می‌شوند.</span>
       <span style="color:#6b7280;font-size:11px;">اگر ردپا خالی است یعنی از نسخهٔ ۲.۲.۳۲ هنوز اجرایی انجام نشده.</span>
+      <?php if ($log_tail !== ''): ?>
+        <span class="apex-pill" style="background:#fee2e2;color:#991b1b;border-color:#fecaca;">⚠️ لاگ داخلی خطا دارد — پایین را ببین</span>
+      <?php endif; ?>
     </p>
   </div>
 
