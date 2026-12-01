@@ -67,6 +67,23 @@ class Ajax {
         }
     }
 
+    /** اکشن‌هایی که روی هاست کم‌حافظه می‌توانند سایت را بیندازند (2.2.36) */
+    const HEAVY_ACTIONS = [
+        'apex_apply_comments_selected',
+        'apex_apply_premium_selected',
+        'apex_apply_tier',
+        'apex_start_tier_job',
+        'apex_process_tier_chunk',
+        'apex_apply_weight_sync',
+        'apex_start_weight_sync_job',
+        'apex_process_weight_chunk',
+        'apex_start_reseed_job',
+        'apex_process_reseed_chunk',
+        'apex_reseed_artist',
+        'apex_bulk_apply',
+        'apex_run_tick',
+    ];
+
     public static function router(): void {
         $action = str_replace('wp_ajax_', '', current_action());
         // بررسی دسترسی
@@ -84,6 +101,16 @@ class Ajax {
             wp_send_json_error(['message' => 'نشانه امنیتی نامعتبر (nonce) — صفحه را رفرش کنید.'], 403);
         }
 
+        // 2.2.36: اگر قفل «عملیات سنگین» فعال است، صریح بگو — به‌جای صفحهٔ خطا
+        if (in_array($action, self::HEAVY_ACTIONS, true) && function_exists('apex_omega_heavy_allowed') && !apex_omega_heavy_allowed()) {
+            wp_send_json_error([
+                'message' => 'به دلیل چند خطای حافظه، عملیات سنگین موقتاً قفل شده است. '
+                    . number_format_i18n((int) ceil(apex_omega_heavy_block_seconds() / 60)) . ' دقیقه دیگر دوباره تلاش کن. '
+                    . 'در این فاصله «آمار خودکار» و نمایش صفحات کار می‌کند.',
+                'code' => 'heavy_blocked',
+                'retry_after_min' => (int) ceil(apex_omega_heavy_block_seconds() / 60),
+            ], 429);
+        }
         // 2.2.32: ردگیر — اگر همین اکشن با Fatal بمیرد، نامش در پنل می‌ماند
         $GLOBALS['apex_t0'] = microtime(true);
         \ApexOmega\Core\Trace::begin('ajax:' . $action);

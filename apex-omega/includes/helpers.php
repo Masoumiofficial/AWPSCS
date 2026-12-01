@@ -30,6 +30,44 @@ if (!function_exists('apex_omega_user_can_manage')) {
     }
 }
 
+if (!function_exists('apex_omega_light_mode')) {
+    /** 2.2.36: «حالت سبک» — همهٔ عملیات سنگین را کم‌هزینه می‌کند (برای هاست‌های کم‌حافظه) */
+    function apex_omega_light_mode(): bool {
+        $v = get_option('apex_omega_light_mode', null);
+        return $v === null ? false : !empty($v);
+    }
+}
+
+if (!function_exists('apex_omega_heavy_allowed')) {
+    /**
+     * 2.2.36: قفل ایمنی «عملیات سنگین».
+     * اگر در ۱۰ دقیقه دو Fatal حافظه ثبت شده باشد، تا ۳۰ دقیقه:
+     *  - عملیات دسته‌ای سنگین با پیام روشن رد می‌شود (نه صفحهٔ خطا)
+     *  - صفحه‌های سنگین پیشخوان به‌صورت سبک رندر می‌شوند
+     * تیک‌های سبک و نمایش آمار همچنان کار می‌کنند.
+     */
+    function apex_omega_heavy_allowed(): bool {
+        $until = (int) get_option('apex_omega_heavy_block_until', 0);
+        if ($until && $until > time()) return false;
+        if ($until) delete_option('apex_omega_heavy_block_until');
+        return true;
+    }
+}
+
+if (!function_exists('apex_omega_heavy_block_seconds')) {
+    function apex_omega_heavy_block_seconds(): int {
+        $until = (int) get_option('apex_omega_heavy_block_until', 0);
+        return $until > time() ? ($until - time()) : 0;
+    }
+}
+
+if (!function_exists('apex_omega_trip_heavy_block')) {
+    function apex_omega_trip_heavy_block(int $minutes = 30, string $why = 'memory'): void {
+        update_option('apex_omega_heavy_block_until', time() + $minutes * MINUTE_IN_SECONDS, false);
+        update_option('apex_omega_heavy_block_why', ['at' => time(), 'why' => $why], false);
+    }
+}
+
 if (!function_exists('apex_omega_sanitize_int')) {
     function apex_omega_sanitize_int($val): int {
         if (is_string($val)) $val = trim($val);

@@ -208,6 +208,15 @@ class Plugin {
             }
         }
 
+        // 🛑 2.2.36: قفل عملیات سنگین به‌خاطر خطاهای حافظه
+        if (apex_omega_user_can_manage() && function_exists('apex_omega_heavy_allowed') && !apex_omega_heavy_allowed()) {
+            $mins = (int) ceil(apex_omega_heavy_block_seconds() / 60);
+            echo '<div class="notice notice-error"><p><strong>APEX Ω:</strong> '
+                . esc_html('به دلیل خطای کمبود حافظه، عملیات سنگین تا ' . number_format_i18n($mins) . ' دقیقهٔ دیگر قفل است — سایت سالم می‌ماند.')
+                . ' <a class="button button-small" href="' . esc_url(wp_nonce_url(add_query_arg('apex_light', '1'), 'apex_light')) . '">'
+                . esc_html__('روشن کردن حالت سبک و آزاد کردن قفل', 'apex-omega') . '</a></p></div>';
+        }
+
         // 🐞 آخرین Fatal Error ثبت‌شده توسط محافظ (فایل مستقل از لود افزونه)
         if (apex_omega_user_can_manage() && empty($_GET['apex_err_dismiss'])) {
             $flog = get_option('apex_omega_fatal_log', []);

@@ -214,6 +214,36 @@ $h_next = $health['next_main'] ? date_i18n('H:i', $health['next_main'] + (int)(g
   $tr_fatal_last = is_array($tr_fatal) && !empty($tr_fatal['last']) ? $tr_fatal['last'] : [];
   $tr_err = get_option('apex_omega_last_error', []);
   ?>
+  <?php
+  $light_on = function_exists('apex_omega_light_mode') && apex_omega_light_mode();
+  $blocked_min = function_exists('apex_omega_heavy_block_seconds') ? (int) ceil(apex_omega_heavy_block_seconds() / 60) : 0;
+  ?>
+  <?php if ($blocked_min > 0): ?>
+  <div class="apex-card" style="margin-top:14px;border-top:4px solid #dc2626;background:#fef2f2;">
+    <h3 style="margin:0;color:#991b1b;">🛑 عملیات سنگین موقتاً قفل است (~<?php echo esc_html(number_format_i18n($blocked_min)); ?> دقیقه)</h3>
+    <p style="margin:6px 0 0;color:#7f1d1d;font-size:12px;">
+      طی ۱۰ دقیقهٔ گذشته دو خطای «کمبود حافظه» ثبت شده است. تا پایان این بازه، عملیات دسته‌ای (افزودن کامنت گروهی،
+      توزیع هوشمند، همگام‌سازی وزن، تنوع‌دهی هنرمند) با پیام روشن رد می‌شود — <strong>سایت خطا نمی‌دهد</strong>.
+      تیک خودکار و نمایش آمار سالم است.
+    </p>
+    <p style="margin:8px 0 0;">
+      <a class="button button-primary" href="<?php echo esc_url(wp_nonce_url(add_query_arg('apex_light', '1'), 'apex_light')); ?>">✅ حالت سبک را روشن کن و قفل را بردار</a>
+    </p>
+  </div>
+  <?php endif; ?>
+  <div class="apex-card" style="margin-top:14px;border-top:4px solid <?php echo $light_on ? '#059669' : '#94a3b8'; ?>;">
+    <h3 style="margin:0;color:<?php echo $light_on ? '#065f46' : '#334155'; ?>;"><?php echo $light_on ? '🍃 حالت سبک روشن است' : '⚖️ حالت سبک (برای هاست کم‌حافظه)'; ?></h3>
+    <p style="margin:6px 0 0;color:#475569;font-size:12px;">
+      در حالت سبک: صفحهٔ «آثار منتخب» ۲۰ ردیف نشان می‌دهد، هیستوگرام بازدید با شمارش گروهی سبک ساخته می‌شود،
+      درخواست‌های AI در عملیات گروهی خاموش است و سقف هر اجرا کوچک‌تر می‌شود.
+      اگر هاستت حافظهٔ کم می‌دهد (مثل خطای <code>Allowed memory size … exhausted</code>) این را روشن بگذار.
+    </p>
+    <p style="margin:8px 0 0;">
+      <a class="button" href="<?php echo esc_url(wp_nonce_url(add_query_arg('apex_light', $light_on ? '0' : '1'), 'apex_light')); ?>">
+        <?php echo $light_on ? 'خاموش کردن حالت سبک' : 'روشن کردن حالت سبک'; ?>
+      </a>
+    </p>
+  </div>
   <div class="apex-card" id="apex-trace" style="margin-top:14px; border-top:4px solid #7c3aed;">
     <h3 style="margin:0;color:#7c3aed;">🩺 ردیاب خطا — اگر «خطای مهم» دیدی، اینجا دقیقاً می‌گوید کجا بود</h3>
     <p style="margin:6px 0 0;color:#475569;font-size:12px;">

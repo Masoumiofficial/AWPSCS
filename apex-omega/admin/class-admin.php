@@ -58,6 +58,14 @@ class Admin {
             wp_safe_redirect(admin_url('admin.php?page=apex-omega-automation&apex_done=fast'));
             exit;
         }
+        // 2.2.36: «حالت سبک» — برای هاست‌های کم‌حافظه / وقتی خطای حافظه داریم
+        if (isset($_GET['apex_light']) && check_admin_referer('apex_light')) {
+            $on = !empty($_GET['apex_light']);
+            update_option('apex_omega_light_mode', $on ? 1 : 0, false);
+            if (!$on) delete_option('apex_omega_heavy_block_until');
+            wp_safe_redirect(admin_url('admin.php?page=apex-omega-settings&apex_done=light_' . ($on ? 'on' : 'off')));
+            exit;
+        }
         // 2.2.34: دریافت/پاک‌سازی لاگ داخلی افزونه (فایل در wp-content)
         if (!empty($_GET['apex_log_download']) && check_admin_referer('apex_log_download')) {
             $content = \ApexOmega\Core\Trace::log_read(2000000);

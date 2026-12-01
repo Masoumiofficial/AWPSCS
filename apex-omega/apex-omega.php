@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.2.35
+ * Version:           2.2.36
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('APEX_OMEGA_VERSION', '2.2.35');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.2.36');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -74,6 +74,19 @@ if (!function_exists('apex_omega_fatal_guard')) {
             if (count($recent_ours) >= 3) {
                 $data['disabled_until'] = time() + 1800;
                 update_option('apex_omega_safe_mode', $data['disabled_until'], false);
+            }
+            // 2.2.36: قفل «عملیات سنگین».
+            // Fatal کمبود حافظه در فایل خود افزونه نیست (class-wpdb.php) و به همین
+            // دلیل حالت ایمن را فعال نمی‌کرد؛ ولی باید جلوی تکرارش را بگیریم:
+            // تا ۳۰ دقیقه عملیات دسته‌ای سنگین رد می‌شود و صفحه‌ها سبک رندر می‌شوند.
+            if (stripos($msg, 'memory size') !== false) {
+                $recent_mem = array_filter($data['events'], function ($x) {
+                    return (time() - (int)$x['at']) < 600 && stripos((string)($x['msg'] ?? ''), 'memory size') !== false;
+                });
+                if (count($recent_mem) >= 2) {
+                    update_option('apex_omega_heavy_block_until', time() + 1800, false);
+                    update_option('apex_omega_heavy_block_why', ['at' => time(), 'why' => 'memory-fatal'], false);
+                }
             }
             update_option('apex_omega_fatal_log', $data, false);
         });
