@@ -2,16 +2,29 @@
 
 | نسخه | فایل | لینک دانلود مستقیم |
 |---|---|---|
-| **2.2.33** (آخرین) | `apex-omega-2.2.33.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.33.zip |
+| **2.2.35** (آخرین) | `apex-omega-2.2.35.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.35.zip |
+| 2.2.34 | `apex-omega-2.2.34.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.34.zip |
+| 2.2.33 | `apex-omega-2.2.33.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.33.zip |
 | 2.2.32 | `apex-omega-2.2.32.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.32.zip |
 | 2.2.31 | `apex-omega-2.2.31.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.31.zip |
 | 2.2.30 | `apex-omega-2.2.30.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.30.zip |
 
-> نسخهٔ **۲.۲.۳۳** را نصب کن؛ شامل همهٔ اصلاحات ۲.۲.۲۸ تا ۲.۲.۳۲ است و Fatal حافظه (که در لاگ هاست ثبت شده بود) را هم می‌بندد.
+> نسخهٔ **۲.۲.۳۵** را نصب کن؛ شامل همهٔ اصلاحات ۲.۲.۲۸ تا ۲.۲.۳۲ است و Fatal حافظه (که در لاگ هاست ثبت شده بود) را هم می‌بندد.
 >
 > روش نصب: پیشخوان وردپرس → افزونه‌ها → افزودن → بارگذاری افزونه → همین فایل zip → نصب → «جایگزینی نسخهٔ فعلی».
 
-## تغییرات ۲.۲.۳۳ (مهم‌ترین)
+## تغییرات ۲.۲.۳۵ (مهم‌ترین)
+- **ردیاب کوئری**: بعد از هر Fatal، ۶ کوئری آخر + بزرگ‌ترین کوئری + تعداد کل کوئری‌ها در `wp-content/apex-omega-error.log` نوشته می‌شود
+- سقف ۵۱۲MB برای صفحه‌های سنگین پیشخوان (آنالیتیکس / آثار منتخب) هم فعال شد
+- همین را نصب کن و اگر خطا داد، همان `apex-omega-error.log` را بفرست — این‌بار مقصر را نام می‌برد
+
+## تغییرات ۲.۲.۳۴
+- **لاگ داخلی افزونه** در `wp-content/apex-omega-error.log` + دکمهٔ «دانلود لاگ» در پنل (دیگر لازم نیست debug.log هاست را بفرستی)
+- محافظ Fatal حالا خطاهای واقعی (حتی در `class-wpdb.php`) را ثبت می‌کند
+- تاریخچه و اسنپ‌شات چانکی سبک شدند (۴۰ ردیف در هر INSERT؛ بدون آرایهٔ چند-هزارتایی)
+- شمارش کامنت «آثار منتخب» با یک کوئری برای کل صفحه
+
+## تغییرات ۲.۲.۳۳
 - علت واقعی در لاگ هاست: `Allowed memory size … exhausted` در `class-wpdb.php` → افزونه حافظه را تا ۵۱۲MB بالا می‌برد و در ۸۰٪ سقف، عملیات را **قبل از مرگ** متوقف می‌کند
 - چانک‌های تنوع‌دهی/همگام‌سازی وزن هم کنترل حافظه دارند؛ چانک بعدی خودکار ادامه می‌دهد
 - بارگذاری متن‌های اخیر ۶۰۰ ردیف کوتاه‌شده (قبلاً ۱۰۰۰ متن کامل)
