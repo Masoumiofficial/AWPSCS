@@ -959,6 +959,14 @@ class ArtistManager {
     }
 
     public static function process_weight_chunk(string $execution_id, int $chunk_size = 0): array {
+        // 2.2.33: نگهبان حافظه — روی این سایت Fatal «Allowed memory size exhausted»
+        // در class-wpdb.php ثبت شده؛ یعنی یک sweep بزرگ، حافظه را تمام کرده بود.
+        $hot = \ApexOmega\Core\Trace::raise_memory(512);
+        \ApexOmega\Core\Trace::log('artist-chunk:start', ['exec' => $execution_id, 'mem' => \ApexOmega\Core\Trace::memory_used_mb()]);
+        // در sweepهای بزرگ، نوشتن «تاریخچهٔ متای هر پست» لازم نیست و فقط حافظه/کوئری می‌خورد
+        $GLOBALS['apex_history_meta_off'] = true;
+        register_shutdown_function(function () { $GLOBALS['apex_history_meta_off'] = false; });
+
         $job = \ApexOmega\Core\Database::get_job($execution_id);
         if (!$job) return ['success'=>false,'message'=>'کار یافت نشد'];
         if (in_array($job['status'],['done','failed'],true) && (int)$job['processed'] >= (int)$job['total']) return ['success'=>true,'status'=>'done','processed'=>(int)$job['processed'],'total'=>(int)$job['total'],'message'=>'کار قبلا کامل شده'];
@@ -977,6 +985,12 @@ class ArtistManager {
         $applied=0; $errors=[]; $snapshot_rows=[];
         global $wpdb;
         foreach($slice as $item){
+            // 2.2.33: اگر حافظه به آستانهٔ خطر رسید، همین‌جا توقف کن (بقیه در چانک بعدی)
+            if ($hot > 0 && memory_get_usage(true) >= $hot) {
+                \ApexOmega\Core\Trace::log('artist-chunk:mem-stop', ['done' => $applied, 'mem' => \ApexOmega\Core\Trace::memory_used_mb()]);
+                $GLOBALS['apex_chunk_mem_stop'] = true;
+                break;
+            }
             $pid=(int)$item['post_id']; $tier_id=$item['tier_id'];
             if(!get_post($pid)){ $errors[]="پست $pid یافت نشد"; continue; }
             $plock="apex_tier_{$pid}";
@@ -1616,6 +1630,14 @@ class ArtistManager {
     }
 
     public static function process_reseed_chunk(string $execution_id, int $chunk_size = 0): array {
+        // 2.2.33: نگهبان حافظه — روی این سایت Fatal «Allowed memory size exhausted»
+        // در class-wpdb.php ثبت شده؛ یعنی یک sweep بزرگ، حافظه را تمام کرده بود.
+        $hot = \ApexOmega\Core\Trace::raise_memory(512);
+        \ApexOmega\Core\Trace::log('artist-chunk:start', ['exec' => $execution_id, 'mem' => \ApexOmega\Core\Trace::memory_used_mb()]);
+        // در sweepهای بزرگ، نوشتن «تاریخچهٔ متای هر پست» لازم نیست و فقط حافظه/کوئری می‌خورد
+        $GLOBALS['apex_history_meta_off'] = true;
+        register_shutdown_function(function () { $GLOBALS['apex_history_meta_off'] = false; });
+
         $job=\ApexOmega\Core\Database::get_job($execution_id);
         if (!$job) return ['success'=>false,'message'=>'کار یافت نشد'];
         if (in_array($job['status'],['done','failed'],true) && (int)$job['processed'] >= (int)$job['total']) return ['success'=>true,'status'=>'done','processed'=>(int)$job['processed'],'total'=>(int)$job['total'],'message'=>'کار قبلا کامل شده'];
@@ -1636,6 +1658,12 @@ class ArtistManager {
         global $wpdb;
         $best_global=(int)get_option('kksr_stars',5); if($best_global<1) $best_global=5;
         foreach($slice as $item){
+            // 2.2.33: اگر حافظه به آستانهٔ خطر رسید، همین‌جا توقف کن (بقیه در چانک بعدی)
+            if ($hot > 0 && memory_get_usage(true) >= $hot) {
+                \ApexOmega\Core\Trace::log('artist-chunk:mem-stop', ['done' => $applied, 'mem' => \ApexOmega\Core\Trace::memory_used_mb()]);
+                $GLOBALS['apex_chunk_mem_stop'] = true;
+                break;
+            }
             $pid=(int)$item['post_id']; $tier_id=$item['tier_id'];
             if(!get_post($pid)){ $errors[]="پست $pid یافت نشد"; continue; }
             $plock="apex_tier_{$pid}";

@@ -219,6 +219,9 @@ $h_next = $health['next_main'] ? date_i18n('H:i', $health['next_main'] + (int)(g
     <p style="margin:6px 0 0;color:#475569;font-size:12px;">
       هر اجرای سنگین (افزودن کامنت، تیک، کرون) مراحلش را اینجا می‌نویسد. اگر اجرایی نیمه‌کاره بمیرد،
       آخرین خطِ باقی‌مانده همان نقطهٔ خطاست — همان یک خط را برای پشتیبانی بفرست.
+      <br><strong>حافظه:</strong> مصرف فعلی <?php echo esc_html(\ApexOmega\Core\Trace::memory_used_mb()); ?>MB
+      از سقف <?php $lim = \ApexOmega\Core\Trace::memory_limit_bytes(); echo esc_html($lim > 0 ? round($lim / 1048576) . 'MB' : 'نامحدود'); ?>
+      — اگر به ۸۰٪ برسد، عملیات دسته‌ای خودش را متوقف می‌کند تا سایت خطا ندهد.
     </p>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:10px;">
       <div style="background:#faf5ff;border:1px solid #ddd6fe;border-radius:10px;padding:10px;">

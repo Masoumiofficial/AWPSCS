@@ -1235,7 +1235,14 @@ class CommentGuardian {
         global $wpdb;
         $key = self::recent_key();
         $hashes = (array) get_option($key, []);
-        $rows = (array) $wpdb->get_col("SELECT comment_content FROM {$wpdb->comments} ORDER BY comment_id DESC LIMIT 1000");
+        // 2.2.33: سقف سخت روی حجمی که وارد حافظه می‌شود — روی سایت‌های با
+        // کامنت‌های سنگین، کشیدن ۱۰۰۰ متن کامل می‌تواند ده‌ها مگابایت شود.
+        $rows = (array) $wpdb->get_col("SELECT LEFT(comment_content, 180) FROM {$wpdb->comments} ORDER BY comment_id DESC LIMIT 600");
+        if (Trace::memory_hot()) {
+            Trace::log('recent:skip', ['mem' => Trace::memory_used_mb()]);
+            $GLOBALS['apex_recent_primed'] = true;
+            return;
+        }
         $new = [];
         foreach ($rows as $row) {
             $h = md5(trim((string) $row));
@@ -2095,6 +2102,9 @@ private static function fallback_text(int $weight, int $views, string $title = '
             else $buckets['30+']++;
         }
         // پردازش هر پست
+        // 2.2.33: سقف حافظه و آستانهٔ خطر — علت «Allowed memory size exhausted» در wpdb
+        $hot_bytes = Trace::raise_memory(512);
+        Trace::log('bulk:mem-ready', ['limit' => Trace::memory_limit_bytes() > 0 ? round(Trace::memory_limit_bytes()/1048576) : '-1', 'used' => Trace::memory_used_mb()]);
         self::prime_recent_buffer();
         $timed_out = false;
         $started_trace = false;
@@ -2102,9 +2112,11 @@ private static function fallback_text(int $weight, int $views, string $title = '
         $ai_call_cap = (int) apply_filters('apex_omega_comment_ai_calls_per_request', 3);
         foreach ($post_ids as $pid) {
             // اگر نزدیک سقف زمان/حافظه هستیم، بقیه را به اجرای بعدی بسپار
-            if ((microtime(true) - $t_start) > $soft_limit || (memory_get_usage(true) / 1048576) > $mem_limit) {
+            if ((microtime(true) - $t_start) > $soft_limit
+                || (memory_get_usage(true) / 1048576) > $mem_limit
+                || Trace::memory_hot($hot_bytes)) {
                 $timed_out = true;
-                Trace::log('bulk:stop-budget', ['t' => round(microtime(true) - $t_start, 1), 'mem' => round(memory_get_usage(true) / 1048576)]);
+                Trace::log('bulk:stop-budget', ['t' => round(microtime(true) - $t_start, 1), 'mem' => Trace::memory_used_mb()]);
                 break;
             }
             $pid = (int)$pid;

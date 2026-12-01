@@ -35,8 +35,13 @@ class History {
         $wpdb->insert($table, $data);
         $id = (int) $wpdb->insert_id;
 
-        // همچنین لاگ در پست متا برای دسترسی سریع (آخرین 5)
+        // همچنین لاگ در پست متا برای دسترسی سریع (آخرین 3 — 2.2.33: کمتر برای صرفه‌جویی حافظه)
+        // نکته: در sweepهای چند-هزارتایی همین متا با تکرار ۲.۲.۳۲ هم بار زیادی داشت
         $last_key = '_apex_history_last';
+        if (!empty($GLOBALS['apex_history_meta_off'])) {
+            do_action('apex_omega_history_logged', $id, $data);
+            return $id;
+        }
         $recent = get_post_meta($post_id, $last_key, true);
         if (!is_array($recent)) $recent = [];
         array_unshift($recent, [
@@ -48,7 +53,7 @@ class History {
             'at' => current_time('mysql', true),
             'exec' => $execution_id,
         ]);
-        $recent = array_slice($recent, 0, 5);
+        $recent = array_slice($recent, 0, 3);
         update_post_meta($post_id, $last_key, $recent);
 
         /**
