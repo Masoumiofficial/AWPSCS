@@ -1,0 +1,46 @@
+[01-Dec-2026 11:36:17 UTC] PHP Fatal error:  Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php on line 1277
+[01-Dec-2026 11:37:02 UTC] PHP Warning:  Undefined array key "REMOTE_ADDR" in /home/etehadya/domains/ahangban.ir/public_html/wp-content/plugins/RTL-CareUnit/includes/classes/Helper.php on line 0
+[01-Dec-2026 11:37:03 UTC] PHP Fatal error:  Allowed memory size of 167772160 bytes exhausted (tried to allocate 58724352 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php on line 2353
+[01-Dec-2026 11:37:03 UTC] PHP Fatal error:  Allowed memory size of 167772160 bytes exhausted (tried to allocate 2097152 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/l10n/class-wp-translation-file-php.php on line 24
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 33
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $post in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Attempt to read property "ID" on null in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
+[01-Dec-2026 11:37:13 UTC] PHP Warning:  Undefined variable $current_post_id in /home/etehadya/domains/ahangban.ir/public_html/wp-content/themes/taranehyar/inc/widgets.php on line 119
