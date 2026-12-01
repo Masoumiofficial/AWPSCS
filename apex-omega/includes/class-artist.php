@@ -965,6 +965,11 @@ class ArtistManager {
         \ApexOmega\Core\Trace::log('artist-chunk:start', ['exec' => $execution_id, 'mem' => \ApexOmega\Core\Trace::memory_used_mb()]);
         // در sweepهای بزرگ، نوشتن «تاریخچهٔ متای هر پست» لازم نیست و فقط حافظه/کوئری می‌خورد
         $GLOBALS['apex_history_meta_off'] = true;
+        // 2.2.34: تاریخچه برای sweep بزرگ در حافظه بافر و یک‌جا درج می‌شود
+        $GLOBALS['apex_history_bulk'] = true;
+        register_shutdown_function(function () {
+            if (!empty($GLOBALS['apex_history_buf'])) \ApexOmega\Core\History::flush_bulk_buffer();
+        });
         register_shutdown_function(function () { $GLOBALS['apex_history_meta_off'] = false; });
 
         $job = \ApexOmega\Core\Database::get_job($execution_id);
@@ -1019,14 +1024,19 @@ class ArtistManager {
                 \ApexOmega\Core\History::log($pid,'views',$old_views,$item['views'],'weight_sync',$user_id??get_current_user_id(),$execution_id,null,['tier'=>$tier_id,'chunked'=>true]);
                 \ApexOmega\Core\History::log($pid,'kksr_combined',wp_json_encode(['casts'=>$old_kksr['casts'],'avg'=>$old_kksr['avg'],'ratings'=>$old_kksr['ratings']],JSON_UNESCAPED_UNICODE),wp_json_encode(['casts'=>$item['casts'],'avg'=>$item['avg'],'ratings'=>$item['ratings']],JSON_UNESCAPED_UNICODE),'weight_sync',get_current_user_id(),$execution_id,null,['tier'=>$tier_id,'best'=>$best,'chunked'=>true]);
                 do_action('apex_omega_views_updated',$pid,$old_views,(int)$item['views'],'weight_sync_chunked',$execution_id);
-                $snapshot_rows[]=['post_id'=>$pid,'post_title'=>$item['post_title']??(string)$pid,'tier'=>$tier_id,'old_views'=>$old_views,'new_views'=>$item['views'],'old_casts'=>$old_kksr['casts'],'old_avg'=>$old_kksr['avg'],'old_ratings'=>$old_kksr['ratings'],'best'=>$best,'new_casts'=>$item['casts'],'new_avg'=>$item['avg'],'new_ratings'=>$item['ratings']];
+                $snapshot_rows[]=['post_id'=>$pid,'post_title'=>mb_substr((string)($item['post_title'] ?? $pid), 0, 120),'tier'=>$tier_id,'old_views'=>$old_views,'new_views'=>$item['views'],'old_casts'=>$old_kksr['casts'],'old_avg'=>$old_kksr['avg'],'old_ratings'=>$old_kksr['ratings'],'best'=>$best,'new_casts'=>$item['casts'],'new_avg'=>$item['avg'],'new_ratings'=>$item['ratings']];
                 $applied++;
             } catch(\Throwable $e){ $wpdb->query('ROLLBACK'); $errors[]="پست $pid: ".$e->getMessage(); }
             \ApexOmega\Core\Database::release_lock($plock);
         }
         $new_processed=$processed+$applied;
         $opt_key='apex_job_snapshot_'.$execution_id;
-        $acc=get_option($opt_key,[]); if(!is_array($acc)) $acc=[]; $acc=array_merge($acc,$snapshot_rows); update_option($opt_key,$acc,false);
+        // 2.2.34: اسنپ‌شات را به‌جای خواندن/بازنویسی کامل آرایه در هر چانک،
+        // «افزایشی» ذخیره می‌کنیم؛ خواندن آرایهٔ چند-هزارتایی در هر چانک منبع
+        // اصلی همان Fatal «Allowed memory size exhausted» در wpdb بود.
+        $acc_chunk_key = $opt_key . '_chunk_' . $processed;
+        update_option($acc_chunk_key, $snapshot_rows, false);
+        $acc = $snapshot_rows; // برای بخش‌هایی که بعداً در همین تابع از $acc استفاده می‌کنند
         if($applied===0 && !empty($errors) && count($slice)===count($errors)){ \ApexOmega\Core\Database::increment_job_retry($execution_id); \ApexOmega\Core\Database::release_lock($lock_key); return ['success'=>false,'message'=>'خطا chunk: '.implode(' | ',array_slice($errors,0,3)),'errors'=>$errors,'processed'=>$processed,'total'=>$total,'retry'=>true]; }
         $is_done=($new_processed >= $total);
         \ApexOmega\Core\Database::update_job_progress($execution_id,$new_processed,$is_done?'done':'running');
@@ -1636,6 +1646,11 @@ class ArtistManager {
         \ApexOmega\Core\Trace::log('artist-chunk:start', ['exec' => $execution_id, 'mem' => \ApexOmega\Core\Trace::memory_used_mb()]);
         // در sweepهای بزرگ، نوشتن «تاریخچهٔ متای هر پست» لازم نیست و فقط حافظه/کوئری می‌خورد
         $GLOBALS['apex_history_meta_off'] = true;
+        // 2.2.34: تاریخچه برای sweep بزرگ در حافظه بافر و یک‌جا درج می‌شود
+        $GLOBALS['apex_history_bulk'] = true;
+        register_shutdown_function(function () {
+            if (!empty($GLOBALS['apex_history_buf'])) \ApexOmega\Core\History::flush_bulk_buffer();
+        });
         register_shutdown_function(function () { $GLOBALS['apex_history_meta_off'] = false; });
 
         $job=\ApexOmega\Core\Database::get_job($execution_id);
@@ -1691,7 +1706,7 @@ class ArtistManager {
                 update_post_meta($pid,\ApexOmega\Core\TierManager::META_TIER,$tier_id);
                 update_post_meta($pid,'_apex_tier_applied_at', current_time('mysql',true));
                 wp_cache_delete($pid,'post_meta');
-                $snapshot_rows[]=['post_id'=>$pid,'post_title'=>$item['post_title']??(string)$pid,'tier'=>$tier_id,'old_views'=>$old_views,'new_views'=>$item['new_views'],'old_casts'=>$item['old_casts'],'old_avg'=>$item['old_avg'],'old_ratings'=>$item['old_ratings'],'best'=>$item['best'],'new_casts'=>$item['new_casts'],'new_avg'=>$item['new_avg'],'new_ratings'=>$item['new_ratings']];
+                $snapshot_rows[]=['post_id'=>$pid,'post_title'=>mb_substr((string)($item['post_title'] ?? $pid), 0, 120),'tier'=>$tier_id,'old_views'=>$old_views,'new_views'=>$item['new_views'],'old_casts'=>$item['old_casts'],'old_avg'=>$item['old_avg'],'old_ratings'=>$item['old_ratings'],'best'=>$item['best'],'new_casts'=>$item['new_casts'],'new_avg'=>$item['new_avg'],'new_ratings'=>$item['new_ratings']];
                 $wpdb->query('COMMIT');
                 \ApexOmega\Core\History::log($pid,'views',$old_views,$item['new_views'],'reseed_variance',(int)$job['user_id'],$execution_id,null,['tier'=>$tier_id,'weight'=>$item['weight'],'term_id'=>$term_id,'chunked'=>true]);
                 $applied++;
@@ -1743,7 +1758,12 @@ class ArtistManager {
         }
         $new_processed=$processed+$applied;
         $opt_key='apex_job_snapshot_'.$execution_id;
-        $acc=get_option($opt_key,[]); if(!is_array($acc)) $acc=[]; $acc=array_merge($acc,$snapshot_rows); update_option($opt_key,$acc,false);
+        // 2.2.34: اسنپ‌شات را به‌جای خواندن/بازنویسی کامل آرایه در هر چانک،
+        // «افزایشی» ذخیره می‌کنیم؛ خواندن آرایهٔ چند-هزارتایی در هر چانک منبع
+        // اصلی همان Fatal «Allowed memory size exhausted» در wpdb بود.
+        $acc_chunk_key = $opt_key . '_chunk_' . $processed;
+        update_option($acc_chunk_key, $snapshot_rows, false);
+        $acc = $snapshot_rows; // برای بخش‌هایی که بعداً در همین تابع از $acc استفاده می‌کنند
         $opt_c_key='apex_job_comments_'.$execution_id;
         $acc_c=get_option($opt_c_key,[]); if(!is_array($acc_c)) $acc_c=[]; $acc_c=array_merge($acc_c,$comment_details); update_option($opt_c_key,$acc_c,false);
         // ذخیره کامنت کانتر موقت
@@ -1758,7 +1778,7 @@ class ArtistManager {
                 $counts=json_decode($job['counts_json'],true)?:[];
                 $filters_done=json_decode($job['filters_json'],true)?:[];
                 $all_comments=(int)get_option($opt_cnt_key,0);
-                $acc_final=get_option($opt_key,[])?:[];
+                $acc_final = self::collect_snapshot_chunks($execution_id, $opt_key, $total);
                 \ApexOmega\Core\Database::create_snapshot($execution_id,(int)$job['user_id'],$counts,$filters_done,$total,$new_processed,$acc_final);
                 delete_option($opt_key); delete_option($opt_c_key); delete_option($opt_cnt_key);
                 update_option(\ApexOmega\Core\TierManager::OPTION_LAST_DISTRIBUTION,['counts'=>$counts,'filters'=>$filters_done,'applied'=>$new_processed,'applied_comments'=>$all_comments,'exec'=>$execution_id,'at'=>current_time('mysql',true),'errors'=>$errors,'chunked'=>true,'reseed'=>true],false);
@@ -1771,6 +1791,22 @@ class ArtistManager {
             $total_comments_sofar = $total_comments_sofar ?: (int)get_option('apex_job_applied_comments_'.$execution_id,0);
         }
         return ['success'=>true,'status'=>$is_done?'done':'running','processed'=>$new_processed,'total'=>$total,'applied_in_chunk'=>$applied,'applied_comments_in_chunk'=>$applied_comments,'total_applied_comments'=>$total_comments_sofar,'errors'=>$errors,'remaining'=>$total-$new_processed,'percent'=>$total?round($new_processed/$total*100,1):0,'term_name'=>$filters['term_name'] ?? ''];
+    }
+
+
+    /** 2.2.34: جمع‌کردن اسنپ‌شات از چانک‌های جدا (بدون نگه‌داشتن یک آرایهٔ چند-هزارتایی در حافظه) */
+    private static function collect_snapshot_chunks(string $execution_id, string $opt_key, int $total): array {
+        $rows = [];
+        global $wpdb;
+        $like = $wpdb->esc_like($opt_key . '_chunk_') . '%';
+        $names = $wpdb->get_col($wpdb->prepare("SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $like)) ?: [];
+        sort($names);
+        foreach ($names as $name) {
+            $part = get_option($name, []);
+            if (is_array($part) && $part) $rows = array_merge($rows, $part);
+            delete_option($name);
+        }
+        return $rows;
     }
 
     // ── v2.2.0: مدیریت هیت‌ها (معروف‌ترین آثار) ──

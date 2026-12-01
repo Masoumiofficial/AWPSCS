@@ -164,6 +164,17 @@ $comment_total_site = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comment
     </form>
   </div>
 
+  <?php
+  // 2.2.34: شمارش کامنت برای همهٔ ردیف‌های همین صفحه در «یک» کوئری
+  // (قبلاً برای هر ردیف یک COUNT جدا اجرا می‌شد — روی ۶۰ ردیف یعنی ۶۰ کوئری).
+  $page_comment_map = [];
+  if (!empty($q->posts)) {
+      $page_ids = array_map(function ($p) { return (int) $p->ID; }, $q->posts);
+      $in_page = implode(',', $page_ids);
+      $pc_rows = $wpdb->get_results("SELECT comment_post_ID, COUNT(*) AS c FROM {$wpdb->comments} WHERE comment_approved='1' AND comment_post_ID IN ($in_page) GROUP BY comment_post_ID", ARRAY_A) ?: [];
+      foreach ($pc_rows as $pcr) $page_comment_map[(int) $pcr['comment_post_ID']] = (int) $pcr['c'];
+  }
+  ?>
   <div class="apex-glass-card" style="padding:0;overflow:hidden">
     <div style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:1px solid #eef2f7;background:rgba(248,250,252,.6)">
       <strong style="font-size:13px">لیست آهنگ‌ها — تیک دستی</strong>
@@ -188,7 +199,7 @@ $comment_total_site = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comment
             <td><span class="apex-pill"><?php echo esc_html($w); ?></span></td>
             <td><?php echo $badge; ?></td>
             <td><?php echo $views ? esc_html(number_format_i18n($views)) : '—'; ?></td>
-            <td><?php $ccount = $comment_map_selected[$pid] ?? (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->comments} WHERE comment_post_ID=%d AND comment_approved='1'", $pid)); if ($ccount===0) echo '<span style="color:#dc2626;font-weight:800;background:#fee2e2;border:1px solid #fecaca;border-radius:999px;padding:2px 8px">0</span>'; elseif ($ccount<=5) echo '<span style="background:#fef3c7;border:1px solid #fde68a;border-radius:999px;padding:2px 8px">'.esc_html(number_format_i18n($ccount)).'</span>'; else echo '<span style="background:#dcfce7;border:1px solid #86efac;border-radius:999px;padding:2px 8px;font-weight:700">'.esc_html(number_format_i18n($ccount)).'</span>'; ?></td>
+            <td><?php $ccount = $page_comment_map[$pid] ?? ($comment_map_selected[$pid] ?? 0); if ($ccount===0) echo '<span style="color:#dc2626;font-weight:800;background:#fee2e2;border:1px solid #fecaca;border-radius:999px;padding:2px 8px">0</span>'; elseif ($ccount<=5) echo '<span style="background:#fef3c7;border:1px solid #fde68a;border-radius:999px;padding:2px 8px">'.esc_html(number_format_i18n($ccount)).'</span>'; else echo '<span style="background:#dcfce7;border:1px solid #86efac;border-radius:999px;padding:2px 8px;font-weight:700">'.esc_html(number_format_i18n($ccount)).'</span>'; ?></td>
           </tr>
           <?php endwhile; wp_reset_postdata(); else: ?>
           <tr><td colspan="7" style="text-align:center;color:#64748b;padding:24px">موردی یافت نشد.</td></tr>

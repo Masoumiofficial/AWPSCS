@@ -4,6 +4,35 @@ namespace ApexOmega\Core;
 if (!defined('ABSPATH')) exit;
 
 class History {
+    /** 2.2.34: درج گروهی ردیف‌های بافرشده (چند ردیف در یک INSERT) */
+    public static function flush_bulk_buffer(): int {
+        global $wpdb;
+        $rows = $GLOBALS['apex_history_buf'] ?? [];
+        $GLOBALS['apex_history_buf'] = [];
+        if (!is_array($rows) || !$rows) return 0;
+        $table = Database::table_history();
+        $cols = array_keys($rows[0]);
+        $chunks = array_chunk($rows, 40);
+        $inserted = 0;
+        foreach ($chunks as $chunk) {
+            $values = [];
+            $placeholders = [];
+            foreach ($chunk as $row) {
+                $ph = [];
+                foreach ($cols as $c) {
+                    $v = $row[$c] ?? null;
+                    $ph[] = ($v === null) ? 'NULL' : '%s';
+                    if ($v !== null) $values[] = $v;
+                }
+                $placeholders[] = '(' . implode(',', $ph) . ')';
+            }
+            $sql = "INSERT INTO $table (" . implode(',', $cols) . ") VALUES " . implode(',', $placeholders);
+            if ($values) $sql = $wpdb->prepare($sql, ...$values);
+            if ($wpdb->query($sql) !== false) $inserted += count($chunk);
+        }
+        return $inserted;
+    }
+
     public static function log(int $post_id, string $field_type, $old_value, $new_value, string $source = 'manual', ?int $user_id = null, ?string $execution_id = null, ?int $schedule_id = null, ?array $meta = null): int {
         global $wpdb;
         $table = Database::table_history();
@@ -32,6 +61,12 @@ class History {
             'created_at_gmt' => current_time('mysql', true),
         ];
 
+        // 2.2.34: در sweepهای بزرگ (چند هزار ردیف) نوشتن ردیف‌به‌ردیف جدول تاریخچه
+        // خودش بار سنگینی روی wpdb است؛ ردیف‌ها در حافظه جمع و «یک‌جا» درج می‌شوند.
+        if (!empty($GLOBALS['apex_history_bulk'])) {
+            $GLOBALS['apex_history_buf'][] = $data;
+            return 0;
+        }
         $wpdb->insert($table, $data);
         $id = (int) $wpdb->insert_id;
 
@@ -39,6 +74,10 @@ class History {
         // نکته: در sweepهای چند-هزارتایی همین متا با تکرار ۲.۲.۳۲ هم بار زیادی داشت
         $last_key = '_apex_history_last';
         if (!empty($GLOBALS['apex_history_meta_off'])) {
+            do_action('apex_omega_history_logged', $id, $data);
+            return $id;
+        }
+        if (!empty($GLOBALS['apex_history_bulk'])) {
             do_action('apex_omega_history_logged', $id, $data);
             return $id;
         }

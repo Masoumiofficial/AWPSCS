@@ -240,6 +240,21 @@ $h_next = $health['next_main'] ? date_i18n('H:i', $health['next_main'] + (int)(g
         <pre style="white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid #ffedd5;border-radius:8px;padding:8px;margin:6px 0 0;font-size:11px;max-height:120px;overflow:auto;"><?php echo esc_html(!empty($tr_err['message']) ? $tr_err['message'] . ' — ' . ($tr_err['file'] ?? '') : '—'); ?></pre>
       </div>
     </div>
+    <?php $log_tail = \ApexOmega\Core\Trace::log_read(4000); ?>
+    <div style="margin-top:10px;background:#0f172a;border-radius:10px;padding:10px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <strong style="color:#e2e8f0;font-size:12px;">📄 لاگ داخلی افزونه (بدون نیاز به لاگ هاست)</strong>
+        <span style="color:#94a3b8;font-size:11px;">
+          <?php echo \ApexOmega\Core\Trace::log_writable() ? 'قابل نوشتن ✅' : 'قابل نوشتن نیست ⚠️ (wp-content اجازه نمی‌دهد)'; ?>
+          — <?php echo esc_html(wp_basename(\ApexOmega\Core\Trace::log_file())); ?>
+        </span>
+      </div>
+      <pre style="white-space:pre-wrap;word-break:break-word;background:#020617;color:#cbd5e1;border-radius:8px;padding:8px;font-size:11px;max-height:220px;overflow:auto;margin:6px 0 0;direction:ltr;text-align:left;"><?php echo esc_html($log_tail !== '' ? $log_tail : '— هنوز خطایی ثبت نشده —'); ?></pre>
+      <p style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 0;">
+        <a class="button button-small" href="<?php echo esc_url(wp_nonce_url(add_query_arg('apex_log_download', '1'), 'apex_log_download')); ?>">⬇️ دانلود لاگ</a>
+        <a class="button button-small" href="<?php echo esc_url(wp_nonce_url(add_query_arg('apex_log_clear', '1'), 'apex_log_clear')); ?>">🧹 پاک کردن لاگ</a>
+      </p>
+    </div>
     <details style="margin-top:10px;">
       <summary style="cursor:pointer;color:#475569;font-size:12px;">نمایش ردپای کامل آخرین اجرا (حداکثر ۱۶۰۰ کاراکتر)</summary>
       <pre style="white-space:pre-wrap;word-break:break-word;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px;font-size:11px;max-height:240px;overflow:auto;"><?php echo esc_html($tr_tail !== '' ? $tr_tail : '—'); ?></pre>

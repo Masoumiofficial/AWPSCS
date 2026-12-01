@@ -633,6 +633,8 @@ class Scheduler {
      * برای موتور خاموش، در پیام نوشته می‌شود که با «روشن کردن همه» فعال شود.
      */
     public static function run_all(int $batch_override = 0): array {
+        // 2.2.34: اجرای همهٔ موتورها یک‌جا = بیشترین فشار حافظه؛ سقف را بالا ببر
+        if (class_exists('\\ApexOmega\\Core\\Trace')) \ApexOmega\Core\Trace::raise_memory(512);
         global $wpdb;
         @set_time_limit(120);
         self::ensure_cron(); // اگر رویداد در گذشته گیر کرده بود، همین حالا درستش کن

@@ -97,6 +97,98 @@ class Trace {
         return round(memory_get_usage(true) / 1048576, 1);
     }
 
+    /* ─────────────────────────────────────────────────────────────────────────
+     * 2.2.34 — لاگ فایل داخلی (بدون نیاز به دسترسی به debug.log هاست)
+     * ───────────────────────────────────────────────────────────────────────── */
+    const LOG_FILE = 'apex-omega-error.log';
+    const LOG_MAX_BYTES = 262144; // 256KB
+
+    public static function log_file(): string {
+        $dir = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : sys_get_temp_dir();
+        return rtrim($dir, '/\\') . '/' . self::LOG_FILE;
+    }
+
+    public static function log_read(int $max_bytes = 60000): string {
+        $f = self::log_file();
+        if (!is_readable($f)) return '';
+        $size = (int) @filesize($f);
+        $fh = @fopen($f, 'rb');
+        if (!$fh) return '';
+        if ($size > $max_bytes) @fseek($fh, $size - $max_bytes);
+        $out = (string) @stream_get_contents($fh);
+        @fclose($fh);
+        return $out;
+    }
+
+    public static function log_clear(): void {
+        $f = self::log_file();
+        if (is_file($f)) @unlink($f);
+        self::clear();
+    }
+
+    /** آیا می‌توان در wp-content نوشت؟ (برای نمایش وضعیت در پنل) */
+    public static function log_writable(): bool {
+        $f = self::log_file();
+        if (is_file($f)) return is_writable($f);
+        $dir = dirname($f);
+        return is_dir($dir) && is_writable($dir);
+    }
+
+    /**
+     * ثبت خطای PHP در فایل داخلی + option. فقط خطاهای مهم (Warning/Error)،
+     * نه Notice — تا فایل پر نشود.
+     */
+    public static function install_error_logger(): void {
+        // نکته (2.2.34): از static استفاده نمی‌کنیم — اگر وضعیت بین ریکوئست‌ها
+        // بازنشانی شود، هندلر باید دوباره نصب شود. با فلگ سراسری تضمین می‌شود.
+        if (empty($GLOBALS['apex_logger_installed'])) {
+            $GLOBALS['apex_logger_installed'] = true;
+            set_error_handler(function ($errno, $errstr, $errfile = '', $errline = 0) {
+                if (!(error_reporting() & $errno)) return false; // با @ خاموش شده
+                if (in_array($errno, [E_WARNING, E_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR, E_CORE_WARNING, E_COMPILE_WARNING], true)) {
+                    self::file_append($errno, $errstr, $errfile, $errline);
+                }
+                return false; // بگذار هندلرهای بعدی/وردپرس هم اجرا شوند
+            }, 0);
+        }
+        // خطاهای Fatal/Parse به error handler نمی‌رسند → از shutdown خوانده می‌شوند
+        if (empty($GLOBALS['apex_logger_shutdown'])) {
+            $GLOBALS['apex_logger_shutdown'] = true;
+            register_shutdown_function(function () {
+                $e = error_get_last();
+                if (!$e) return;
+                if (!in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) return;
+                self::file_append($e['type'], '[FATAL] ' . (string)($e['message'] ?? ''), (string)($e['file'] ?? ''), (int)($e['line'] ?? 0));
+                $log = get_option('apex_omega_fatal_log', []);
+                if (!is_array($log)) $log = [];
+                $log['last_any'] = [
+                    'at' => time(),
+                    'msg' => substr((string)($e['message'] ?? ''), 0, 240),
+                    'file' => basename((string)($e['file'] ?? '')) . ':' . (int)($e['line'] ?? 0),
+                ];
+                update_option('apex_omega_fatal_log', $log, false);
+            });
+        }
+    }
+
+    private static function file_append(int $type, string $msg, string $file, int $line): void {
+        $f = self::log_file();
+        if (is_file($f) && (int) @filesize($f) > self::LOG_MAX_BYTES) @unlink($f);
+        $name = 'E' . $type;
+        $line_str = sprintf(
+            "[%s] %s: %s in %s:%d | page=%s | user=%d | mem=%sMB\n",
+            gmdate('Y-m-d H:i:s'),
+            $name,
+            preg_replace('/\s+/', ' ', $msg),
+            $file,
+            $line,
+            isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : (defined('DOING_AJAX') && DOING_AJAX ? 'ajax' : (defined('DOING_CRON') && DOING_CRON ? 'cron' : 'front')),
+            function_exists('get_current_user_id') ? (int) get_current_user_id() : 0,
+            self::memory_used_mb()
+        );
+        @file_put_contents($f, $line_str, FILE_APPEND | LOCK_EX);
+    }
+
     /**
      * مارک «این پست شروع شد / تمام شد» — اگر فقط «شروع شد» بماند، همان پست مقصر است.
      */

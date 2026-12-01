@@ -58,6 +58,20 @@ class Admin {
             wp_safe_redirect(admin_url('admin.php?page=apex-omega-automation&apex_done=fast'));
             exit;
         }
+        // 2.2.34: دریافت/پاک‌سازی لاگ داخلی افزونه (فایل در wp-content)
+        if (!empty($_GET['apex_log_download']) && check_admin_referer('apex_log_download')) {
+            $content = \ApexOmega\Core\Trace::log_read(2000000);
+            nocache_headers();
+            header('Content-Type: text/plain; charset=utf-8');
+            header('Content-Disposition: attachment; filename="apex-omega-error.log"');
+            echo $content !== '' ? $content : 'لاگ خالی است — از نسخهٔ ۲.۲.۳۴ هنوز خطایی ثبت نشده.';
+            exit;
+        }
+        if (!empty($_GET['apex_log_clear']) && check_admin_referer('apex_log_clear')) {
+            \ApexOmega\Core\Trace::log_clear();
+            wp_safe_redirect(admin_url('admin.php?page=apex-omega-automation&apex_done=log_cleared'));
+            exit;
+        }
     }
 
     public function menus(): void {

@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.2.33
+ * Version:           2.2.34
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('APEX_OMEGA_VERSION', '2.2.33');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.2.34');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -53,15 +53,25 @@ if (!function_exists('apex_omega_fatal_guard')) {
             if (!in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) return;
             $msg = (string)($e['message'] ?? '');
             $file = (string)($e['file'] ?? '');
-            // فقط خطاهایی که به افزونه مربوط‌اند
-            if (strpos($file, 'apex-omega') === false && stripos($msg, 'apex') === false) return;
+            // 2.2.34: روی هاست‌های واقعی Fatal معمولاً در wp-includes/class-wpdb.php یا
+            // functions.php رخ می‌دهد (وقتی یک کوئری سنگین حافظه را می‌خورد)، پس شرط قبلی
+            // «فقط فایل خود افزونه» خطاهای مهم را از دست می‌داد. حالا همهٔ Fatalها ثبت
+            // می‌شوند و آن‌هایی که مسیرشان به افزونه/الگوی «apex_omega» می‌خورد «مال ما»
+            // علامت می‌خورند (با شمارش جدا) تا حالت ایمن فقط برای خطاهای خودمان فعال شود.
+            $ours = (stripos($file, 'apex-omega') !== false)
+                || (stripos($file, 'apex_omega') !== false)
+                || (stripos($msg, 'apex') !== false);
             $data = get_option('apex_omega_fatal_log', []);
             if (!is_array($data) || !isset($data['events'])) $data = ['events' => []];
-            $data['events'][] = ['at' => time(), 'msg' => substr($msg, 0, 240), 'file' => basename($file) . ':' . (int)($e['line'] ?? 0)];
+            $data['events'][] = ['at' => time(), 'ours' => $ours, 'msg' => substr($msg, 0, 240), 'file' => basename($file) . ':' . (int)($e['line'] ?? 0)];
             $data['events'] = array_slice($data['events'], -15);
             $data['last'] = end($data['events']);
-            $recent = array_filter($data['events'], function ($x) { return (time() - (int)$x['at']) < 600; });
-            if (count($recent) >= 3) {
+            $data['last_any'] = end($data['events']);
+            // حالت ایمن فقط برای ۳ خطای «مربوط به خود افزونه» در ۱۰ دقیقه
+            $recent_ours = array_filter($data['events'], function ($x) {
+                return (time() - (int)$x['at']) < 600 && !empty($x['ours']);
+            });
+            if (count($recent_ours) >= 3) {
                 $data['disabled_until'] = time() + 1800;
                 update_option('apex_omega_safe_mode', $data['disabled_until'], false);
             }
@@ -98,6 +108,10 @@ if (!defined('APEX_OMEGA_SAFE_MODE')) {
 
 require_once APEX_OMEGA_DIR . 'includes/helpers.php';
 require_once APEX_OMEGA_DIR . 'includes/class-debug.php'; // 2.2.32 — ردگیر خطای مهم
+// 2.2.34: لاگ داخلی در wp-content/apex-omega-error.log — بدون نیاز به debug.log هاست
+if (class_exists('\\ApexOmega\\Core\\Trace') && method_exists('\\ApexOmega\\Core\\Trace', 'install_error_logger')) {
+    \ApexOmega\Core\Trace::install_error_logger();
+}
 require_once APEX_OMEGA_DIR . 'includes/class-database.php';
 require_once APEX_OMEGA_DIR . 'includes/class-validator.php';
 require_once APEX_OMEGA_DIR . 'includes/class-adapter-kksr.php';
