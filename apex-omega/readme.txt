@@ -4,7 +4,7 @@ Tags: statistics, views, kksr, ratings, scheduling, music
 Requires at least: 5.8
 Tested up to: 6.6
 Requires PHP: 7.4
-Stable tag: 2.2.34
+Stable tag: 2.2.35
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -56,6 +56,11 @@ APEX Ω آمار هر نوشته — به‌ویژه آهنگ — را با کن
 4. ویرایش گروهی
 
 == Changelog ==
+
+= 2.2.35 (2026-12-01) =
+* ردیاب کوئری: بعد از هر Fatal، آخرین کوئری‌ها + بزرگ‌ترین کوئری + تعداد کوئری‌ها + حافظهٔ مصرفی در لاگ داخلی نوشته می‌شود — دقیقاً معلوم می‌شود کدام کوئری ۲۲۴MB خواسته است.
+* سقف ۵۱۲MB برای صفحه‌های سنگین پیشخوان (آنالیتیکس و آثار منتخب) و پاک‌سازی معیوب‌ها هم فعال شد.
+* لاگ داخلی حالا خطاهای Fatal را همراه با «وضعیت حافظه در لحظهٔ مرگ» ثبت می‌کند.
 
 = 2.2.34 (2026-12-01) =
 * لاگ خطای داخلی افزونه در wp-content/apex-omega-error.log — با دکمهٔ دانلود در پنل، بدون نیاز به debug.log هاست یا FTP.

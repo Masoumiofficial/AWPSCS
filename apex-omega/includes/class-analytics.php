@@ -33,6 +33,9 @@ class Analytics {
             '10M+'  => [10000001, 1000000000],
         ];
         // 1.9.3 PERF-02: یک کوئری به جای 8 — PHP bucketing
+        // 2.2.35: اینجا هم سقف حافظه لازم است؛ خواندن همهٔ متاهای views روی سایت
+        // بزرگ می‌تواند همان Fatal «Allowed memory size exhausted» را بسازد.
+        if (class_exists('\\ApexOmega\\Core\\Trace')) \ApexOmega\Core\Trace::raise_memory(512);
         $vals = $wpdb->get_col("SELECT CAST(meta_value AS UNSIGNED) FROM {$wpdb->postmeta} WHERE meta_key='views'");
         $out = array_fill_keys(array_keys($buckets), 0);
         foreach ($vals as $v) {

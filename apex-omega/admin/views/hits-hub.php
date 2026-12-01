@@ -29,6 +29,8 @@ if ($source === 'manual') {
     // فقط دسته منتخب — via tax_query for selected-works
     $args['tax_query'] = isset($args['tax_query']) ? array_merge($args['tax_query'], [['taxonomy'=>'category','field'=>'slug','terms'=>\ApexOmega\Core\ArtistManager::SELECTED_WORKS_SLUG]]) : [['taxonomy'=>'category','field'=>'slug','terms'=>\ApexOmega\Core\ArtistManager::SELECTED_WORKS_SLUG]];
 }
+// 2.2.35: صفحه‌های سنگین پیشخوان هم سقف حافظه می‌گیرند
+if (class_exists('\\ApexOmega\\Core\\Trace')) \ApexOmega\Core\Trace::raise_memory(512);
 $q = new WP_Query($args);
 $total_found = (int)$q->found_posts;
 $total_pages = (int)$q->max_num_pages;

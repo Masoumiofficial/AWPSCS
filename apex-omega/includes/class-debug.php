@@ -159,6 +159,8 @@ class Trace {
                 if (!$e) return;
                 if (!in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) return;
                 self::file_append($e['type'], '[FATAL] ' . (string)($e['message'] ?? ''), (string)($e['file'] ?? ''), (int)($e['line'] ?? 0));
+                // 2.2.35: آخرین کوئری‌ها را هم بنویس — تنها راه فهمیدن مقصر بعد از مرگ
+                self::dump_recent_queries('fatal');
                 $log = get_option('apex_omega_fatal_log', []);
                 if (!is_array($log)) $log = [];
                 $log['last_any'] = [
@@ -169,6 +171,12 @@ class Trace {
                 update_option('apex_omega_fatal_log', $log, false);
             });
         }
+    }
+
+    public static function file_append_raw(string $text): void {
+        $f = self::log_file();
+        if (is_file($f) && (int) @filesize($f) > self::LOG_MAX_BYTES) @unlink($f);
+        @file_put_contents($f, $text, FILE_APPEND | LOCK_EX);
     }
 
     private static function file_append(int $type, string $msg, string $file, int $line): void {
@@ -187,6 +195,58 @@ class Trace {
             self::memory_used_mb()
         );
         @file_put_contents($f, $line_str, FILE_APPEND | LOCK_EX);
+    }
+
+    /* ─────────────────────────────────────────────────────────────────────────
+     * 2.2.35 — ردیاب کوئری‌های سنگین
+     * Fatal در class-wpdb.php رخ می‌دهد و بعد از مرگ، هیچ backtrace‌ای نیست.
+     * پس آخرین کوئری‌ها را در حافظه نگه می‌داریم و «فقط وقتی Fatal شد» در لاگ
+     * می‌نویسیم تا ببینیم چه کسی ۲۲۴ مگابایت حافظه خواسته است.
+     * ───────────────────────────────────────────────────────────────────────── */
+    const Q_KEEP = 12;
+
+    public static function install_query_trace(): void {
+        if (empty($GLOBALS['apex_q_trace_installed']) && function_exists('add_filter')) {
+            $GLOBALS['apex_q_trace_installed'] = true;
+            add_filter('query', function ($query) {
+                if (!is_string($query) || $query === '') return $query;
+                $q = preg_replace('/\s+/', ' ', $query);
+                $len = strlen($q);
+                if ($len > 400) $q = substr($q, 0, 400) . ' …(+' . ($len - 400) . 'B)';
+                if (!isset($GLOBALS['apex_q_buf']) || !is_array($GLOBALS['apex_q_buf'])) $GLOBALS['apex_q_buf'] = [];
+                $GLOBALS['apex_q_buf'][] = $q;
+                if (count($GLOBALS['apex_q_buf']) > self::Q_KEEP) {
+                    $GLOBALS['apex_q_buf'] = array_slice($GLOBALS['apex_q_buf'], -self::Q_KEEP);
+                }
+                $GLOBALS['apex_q_total'] = (int) ($GLOBALS['apex_q_total'] ?? 0) + 1;
+                // بزرگ‌ترین کوئری این ریکوئست را هم نگه دار
+                if (!isset($GLOBALS['apex_q_max_len']) || $len > (int) $GLOBALS['apex_q_max_len']) {
+                    $GLOBALS['apex_q_max_len'] = $len;
+                    $GLOBALS['apex_q_max'] = substr($q, 0, 600);
+                }
+                return $query;
+            }, 1);
+        }
+    }
+
+    /** نوشتن آخرین کوئری‌ها در لاگ — فقط در لحظهٔ Fatal یا وقتی حافظه داغ است. */
+    public static function dump_recent_queries(string $reason = 'fatal'): void {
+        $buf = $GLOBALS['apex_q_buf'] ?? [];
+        if (!is_array($buf) || !$buf) return;
+        $head = sprintf(
+            '--- %s: request=%s | queries=%d | max_len=%dB | mem=%sMB | peak=%sMB ---',
+            $reason,
+            isset($_SERVER['REQUEST_URI']) ? substr((string) $_SERVER['REQUEST_URI'], 0, 160) : '-',
+            (int) ($GLOBALS['apex_q_total'] ?? 0),
+            (int) ($GLOBALS['apex_q_max_len'] ?? 0),
+            self::memory_used_mb(),
+            round(memory_get_peak_usage(true) / 1048576, 1)
+        );
+        $lines = [$head];
+        if (!empty($GLOBALS['apex_q_max'])) $lines[] = 'BIGGEST: ' . $GLOBALS['apex_q_max'];
+        foreach (array_slice($buf, -6) as $i => $q) $lines[] = 'Q' . ($i + 1) . ': ' . $q;
+        self::file_append_raw(implode("\n", $lines) . "\n");
+        $GLOBALS['apex_q_buf'] = [];
     }
 
     /**

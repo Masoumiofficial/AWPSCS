@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.2.34
+ * Version:           2.2.35
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('APEX_OMEGA_VERSION', '2.2.34');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.2.35');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -111,6 +111,8 @@ require_once APEX_OMEGA_DIR . 'includes/class-debug.php'; // 2.2.32 — ردگی
 // 2.2.34: لاگ داخلی در wp-content/apex-omega-error.log — بدون نیاز به debug.log هاست
 if (class_exists('\\ApexOmega\\Core\\Trace') && method_exists('\\ApexOmega\\Core\\Trace', 'install_error_logger')) {
     \ApexOmega\Core\Trace::install_error_logger();
+    // 2.2.35: ردیاب کوئری — برای فهمیدن «کدام کوئری ۲۲۴MB خواست»
+    \ApexOmega\Core\Trace::install_query_trace();
 }
 require_once APEX_OMEGA_DIR . 'includes/class-database.php';
 require_once APEX_OMEGA_DIR . 'includes/class-validator.php';
