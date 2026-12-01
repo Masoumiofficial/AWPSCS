@@ -2,12 +2,20 @@
 
 | نسخه | فایل | لینک دانلود مستقیم |
 |---|---|---|
-| **2.2.31** (آخرین) | `apex-omega-2.2.31.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.31.zip |
+| **2.2.32** (آخرین) | `apex-omega-2.2.32.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.32.zip |
+| 2.2.31 | `apex-omega-2.2.31.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.31.zip |
 | 2.2.30 | `apex-omega-2.2.30.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.30.zip |
 
-> ۲.۲.۳۱ را نصب کن؛ شامل همهٔ اصلاحات ۲.۲.۲۸ تا ۲.۲.۳۰ است.
+> نسخهٔ **۲.۲.۳۲** را نصب کن؛ شامل همهٔ اصلاحات ۲.۲.۲۸ تا ۲.۲.۳۱ است و ریشهٔ خطای «افزودن» را هم می‌بندد.
 >
 > روش نصب: پیشخوان وردپرس → افزونه‌ها → افزودن → بارگذاری افزونه → همین فایل zip → نصب → «جایگزینی نسخهٔ فعلی».
+
+## تغییرات ۲.۲.۳۲ (مهم‌ترین)
+- حذف بار سنگین دیتابیس در افزودن گروهی (شمارش/تاریخچه/آپشن برای هر کامنت) → دیگر Fatal/Timeout نمی‌دهد
+- AI در افزودن گروهی پیش‌فرض خاموش + حداکثر ۳ درخواست در هر ریکوئست
+- کارت «🩺 ردیاب خطا» در صفحهٔ اتوماسیون: متن دقیق خطا + فایل:خط (بدون نیاز به لاگ هاست)
+- صفحات افزونه داخل try/catch → به‌جای صفحهٔ سفید، پیام خطا نمایش داده می‌شود
+- ادامهٔ خودکار صف کامنت‌ها بدون از دست دادن پیشرفت
 
 ## تغییرات ۲.۲.۳۱
 - محافظ Fatal + حالت ایمن خودکار (۳ خطا در ۱۰ دقیقه → ۳۰ دقیقه توقف، سایت سالم می‌ماند)
