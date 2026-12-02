@@ -2,18 +2,30 @@
 
 | نسخه | فایل | لینک دانلود مستقیم |
 |---|---|---|
-| **2.2.35** (آخرین) | `apex-omega-2.2.35.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.35.zip |
+| **2.2.37** (آخرین) | `apex-omega-2.2.37.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.37.zip |
+| 2.2.36 | `apex-omega-2.2.36.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.36.zip |
+| 2.2.35 | `apex-omega-2.2.35.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.35.zip |
 | 2.2.34 | `apex-omega-2.2.34.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.34.zip |
 | 2.2.33 | `apex-omega-2.2.33.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.33.zip |
 | 2.2.32 | `apex-omega-2.2.32.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.32.zip |
 | 2.2.31 | `apex-omega-2.2.31.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.31.zip |
 | 2.2.30 | `apex-omega-2.2.30.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.30.zip |
 
-> نسخهٔ **۲.۲.۳۵** را نصب کن؛ شامل همهٔ اصلاحات ۲.۲.۲۸ تا ۲.۲.۳۲ است و Fatal حافظه (که در لاگ هاست ثبت شده بود) را هم می‌بندد.
+> نسخهٔ **۲.۲.۳۷** را نصب کن؛ شامل همهٔ اصلاحات ۲.۲.۲۸ تا ۲.۲.۳۲ است و Fatal حافظه (که در لاگ هاست ثبت شده بود) را هم می‌بندد.
 >
 > روش نصب: پیشخوان وردپرس → افزونه‌ها → افزودن → بارگذاری افزونه → همین فایل zip → نصب → «جایگزینی نسخهٔ فعلی».
 
-## تغییرات ۲.۲.۳۵ (مهم‌ترین)
+## تغییرات ۲.۲.۳۷ (مهم‌ترین)
+- با هر خطای حافظه، **حالت سبک خودکار روشن می‌شود** (کرون، صف، برنامه‌ها، AI و دستهٔ کامنت سبک می‌شوند)
+- آستانهٔ توقف = ۷۵٪ سقف واقعی (قبلاً ۲۵۶MB ثابت بود و روی هاست ۵۱۲MB بی‌اثر)
+- سقف دستهٔ کامنت: ۴۰ پست (سبک: ۱۵) به‌جای ۱۲۰
+- هیستوگرام بازدید همیشه LIMIT دارد · رفع باگ رمزگشایی کلید API (enc2:)
+
+## تغییرات ۲.۲.۳۶
+- **حالت سبک** و **قفل عملیات سنگین** (۳۰ دقیقه‌ای) با نوتیس و دکمهٔ آزادسازی
+- صفحهٔ «آثار منتخب» در حالت سبک ۲۰ ردیفی
+
+## تغییرات ۲.۲.۳۵
 - **ردیاب کوئری**: بعد از هر Fatal، ۶ کوئری آخر + بزرگ‌ترین کوئری + تعداد کل کوئری‌ها در `wp-content/apex-omega-error.log` نوشته می‌شود
 - سقف ۵۱۲MB برای صفحه‌های سنگین پیشخوان (آنالیتیکس / آثار منتخب) هم فعال شد
 - همین را نصب کن و اگر خطا داد، همان `apex-omega-error.log` را بفرست — این‌بار مقصر را نام می‌برد

@@ -208,6 +208,34 @@ class Plugin {
             }
         }
 
+        // 🧯 2.2.37: پیشنهاد روشن کردن حالت سبک برای هاست‌های کم‌حافظه (512MB یا کمتر)
+        if (apex_omega_user_can_manage() && !apex_omega_light_mode() && !get_option('apex_omega_light_suggest_off')) {
+            $lim = class_exists('\\ApexOmega\\Core\\Trace') ? \ApexOmega\Core\Trace::memory_limit_bytes() : -1;
+            if ($lim > 0 && $lim <= 536870912) {
+                $last = get_option('apex_omega_fatal_log', []);
+                $mem_fatals = 0;
+                if (is_array($last) && !empty($last['events'])) {
+                    foreach ($last['events'] as $ev) {
+                        if (stripos((string)($ev['msg'] ?? ''), 'memory size') !== false) $mem_fatals++;
+                    }
+                }
+                echo '<div class="notice notice-warning"><p><strong>APEX Ω:</strong> '
+                    . esc_html(sprintf('سقف حافظهٔ این هاست %sMB است%s. با روشن کردن «حالت سبک» عملیات‌های سنگین سبک‌تر اجرا می‌شوند و خطای Allowed memory size دیگر پیش نمی‌آید.', round($lim / 1048576), $mem_fatals ? ' و ' . $mem_fatals . ' خطای حافظه در لاگ دارید' : ''))
+                    . ' <a class="button button-primary" href="' . esc_url(wp_nonce_url(add_query_arg('apex_light', '1'), 'apex_light')) . '">'
+                    . esc_html('روشن کردن حالت سبک') . '</a></p></div>';
+            }
+        }
+
+        // 🍃 2.2.37: حالت سبک روشن است — یک‌بار توضیح بده چرا سایت «آرام» است
+        if (apex_omega_user_can_manage() && function_exists('apex_omega_light_mode') && apex_omega_light_mode()
+            && !get_option('apex_omega_light_notice_off')) {
+            echo '<div class="notice notice-info is-dismissible"><p><strong>APEX Ω — حالت سبک:</strong> '
+                . esc_html('عملیات گروهی سنگین، برنامه‌های زمان‌بندی و درخواست‌های AI موقتاً متوقف‌اند تا هاست خطای حافظه ندهد. آمار و نمایش سایت سالم است.')
+                . ' <a href="' . esc_url(wp_nonce_url(add_query_arg('apex_light', '0'), 'apex_light')) . '">'
+                . esc_html('خاموش کردن حالت سبک') . '</a>'
+                . ' · <a href="' . esc_url(wp_nonce_url(add_query_arg('apex_light_notice_off', '1'), 'apex_light_notice_off')) . '">' . esc_html('بستن این پیام') . '</a></p></div>';
+        }
+
         // 🛑 2.2.36: قفل عملیات سنگین به‌خاطر خطاهای حافظه
         if (apex_omega_user_can_manage() && function_exists('apex_omega_heavy_allowed') && !apex_omega_heavy_allowed()) {
             $mins = (int) ceil(apex_omega_heavy_block_seconds() / 60);

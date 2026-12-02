@@ -18,16 +18,22 @@ class AI_Helper {
         $merged = wp_parse_args($saved, $defaults);
         // decrypt api_key if encrypted
         if (!empty($merged['api_key'])) {
-            $dec = apex_omega_decrypt($merged['api_key']);
-            // if decrypt returns same string but it was plain legacy, keep it
-            // detect new format: enc1: or b64:
-            if (strpos($merged['api_key'], 'enc1:') === 0 || strpos($merged['api_key'], 'b64:') === 0) {
-                $merged['api_key_raw'] = $merged['api_key'];
+            $stored = $merged['api_key'];
+            // اگر صفحه‌ای ماسک را ذخیره کرده باشد، به‌جای رمز، ماسک ذخیره شده است — که کلید را نابود می‌کند
+            $stored = preg_replace('/[^\x20-\x7E]/', '', (string) $stored);
+            // 2.2.37: فرمت جاری enc2: است (helpers). قبلاً فقط enc1:/b64: تشخیص داده می‌شد
+            // و کلید ذخیره‌شده با فرمت جدید هرگز رمزگشایی نمی‌شد.
+            $is_enc = (strpos($stored, 'enc2:') === 0) || (strpos($stored, 'enc1:') === 0) || (strpos($stored, 'b64:') === 0);
+            $dec = $is_enc ? apex_omega_decrypt($stored) : '';
+            if ($is_enc && $dec !== '') {
+                $merged['api_key_raw'] = $dec;
                 $merged['api_key'] = $dec;
             } else {
-                // legacy plain: keep as is, but also provide raw for display
-                $merged['api_key_raw'] = $merged['api_key'];
+                // legacy plain — همان‌طور بمان (ولی هرگز ماسک را کلید نگیر)
+                $merged['api_key_raw'] = $is_enc ? '' : $stored;
+                $merged['api_key'] = $is_enc ? '' : $stored;
             }
+            $merged['api_key_ok'] = ($merged['api_key'] !== '');
             // masked for UI
             $merged['api_key_masked'] = $merged['api_key'] ? '••••••••' : '';
         } else {
@@ -109,19 +115,15 @@ class AI_Helper {
     }
     public static function save_settings(array $data): void {
         $cur = self::get_settings();
-        $raw_key = $data['api_key'] ?? '';
-        // handle masked UI value
-        if ($raw_key === '••••••••' || $raw_key === '') {
-            if (empty($data['api_key']) || $data['api_key'] === '••••••••') {
-                $raw_key = $cur['api_key'];
-            }
+        $raw_key = (string) ($data['api_key'] ?? '');
+        // handle the masked UI value: keep whatever real key we already have
+        if ($raw_key === '' || $raw_key === '••••••••' || preg_match('/^[\x{2022}\x{25CF}\x{00B7}\s]+$/u', $raw_key)) {
+            $raw_key = (string) ($cur['api_key'] ?? '');
         }
-        // encrypt before save
-        $to_store = $raw_key !== '' ? apex_omega_encrypt(sanitize_text_field($raw_key)) : '';
-        // if key is already encrypted format coming from external, don't double encrypt
-        if ($raw_key !== '' && (strpos($raw_key, 'enc1:')===0 || strpos($raw_key, 'b64:')===0)) {
-            $to_store = $raw_key;
-        }
+        $raw_key = trim($raw_key);
+        // already encrypted (our format)?
+        $already = (strpos($raw_key, 'enc2:') === 0) || (strpos($raw_key, 'enc1:') === 0) || (strpos($raw_key, 'b64:') === 0);
+        $to_store = ($raw_key === '' || $already) ? $raw_key : apex_omega_encrypt(sanitize_text_field($raw_key));
         $new = [
             'provider' => sanitize_text_field($data['provider'] ?? $cur['provider']),
             'api_key' => $to_store,

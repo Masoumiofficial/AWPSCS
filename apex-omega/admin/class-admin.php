@@ -59,6 +59,11 @@ class Admin {
             exit;
         }
         // 2.2.36: «حالت سبک» — برای هاست‌های کم‌حافظه / وقتی خطای حافظه داریم
+        if (isset($_GET['apex_light_notice_off']) && check_admin_referer('apex_light_notice_off')) {
+            update_option('apex_omega_light_notice_off', 1, false);
+            wp_safe_redirect(admin_url('admin.php?page=apex-omega-settings'));
+            exit;
+        }
         if (isset($_GET['apex_light']) && check_admin_referer('apex_light')) {
             $on = !empty($_GET['apex_light']);
             update_option('apex_omega_light_mode', $on ? 1 : 0, false);

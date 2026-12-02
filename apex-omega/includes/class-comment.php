@@ -1729,11 +1729,16 @@ private static function fallback_text(int $weight, int $views, string $title = '
         // 1.8.0: بدون سقف 20 — روزانه همهٔ پست‌های سایت بر اساس الگوی ریتم (بازدید+امتیاز+وزن)
         // batch=0 یعنی بدون LIMIT — روزانه همه
         // 1.9.0 حرفه‌ای: batch=0 یعنی همه ولی هر تیک 75تا (5×75=375 روزانه) — توازن سرعت/منابع
-        $effective_batch = $batch > 0 ? $batch : ($verbose ? 120 : 55); // 2.1.1: manual 120/h برای پر کردن صفرها سریع‌تر، auto 55/h
+        // 2.2.37: سقف دسته — «120 پست در یک درخواست» روی هاست 512MB همان چیزی بود
+        // که ریکوئست را به لبهٔ حافظه می‌برد (هر پست: کوئری + AI + متا + کامنت).
+        // اکنون حالت سبک = ۱۵، حالت عادی = حداکثر ۴۰؛ بقیه در تیک بعدی.
+        $light_mode = function_exists('apex_omega_light_mode') && apex_omega_light_mode();
+        $batch_cap = $light_mode ? 15 : 40;
+        $effective_batch = $batch > 0 ? min($batch, $batch_cap) : min($verbose ? 120 : 55, $batch_cap);
         // 2.1.1 بک‌فیل سریع برای صفرها: اگر 80+ پست بدون کامنت داریم، بچ را افزایش بده
         $zero_cnt_check = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} p WHERE p.post_type='post' AND p.post_status='publish' AND NOT EXISTS (SELECT 1 FROM {$wpdb->comments} c WHERE c.comment_post_ID=p.ID AND c.comment_approved='1')");
-        if ($zero_cnt_check > 80) {
-            $effective_batch = min(150, $effective_batch + 60);
+        if ($zero_cnt_check > 80 && !$light_mode) {
+            $effective_batch = min($batch_cap, $effective_batch + 15);
             if ($verbose) echo "zero backfill boost: zero=$zero_cnt_check batch=$effective_batch\n";
         }
         $limit_clause = $wpdb->prepare("LIMIT %d", $effective_batch);
@@ -2104,19 +2109,24 @@ private static function fallback_text(int $weight, int $views, string $title = '
         // پردازش هر پست
         // 2.2.33: سقف حافظه و آستانهٔ خطر — علت «Allowed memory size exhausted» در wpdb
         $hot_bytes = Trace::raise_memory(512);
-        Trace::log('bulk:mem-ready', ['limit' => Trace::memory_limit_bytes() > 0 ? round(Trace::memory_limit_bytes()/1048576) : '-1', 'used' => Trace::memory_used_mb()]);
+        Trace::log('bulk:mem-ready', ['limit' => Trace::memory_limit_bytes() > 0 ? round(Trace::memory_limit_bytes()/1048576) : '-1', 'used' => Trace::memory_used_mb(), 'hot' => round($hot_bytes/1048576)]);
         self::prime_recent_buffer();
         $timed_out = false;
+        $stopped_reason = '';
         $started_trace = false;
         $ai_calls = 0;
         $ai_call_cap = (int) apply_filters('apex_omega_comment_ai_calls_per_request', 3);
+        // 2.2.37: در حالت سبک هیچ درخواست AI در لود گروهی زده نمی‌شود
+        // (هر درخواست = حافظه + زمان؛ متن‌ها از استخر محلی ساخته می‌شوند)
+        if (function_exists('apex_omega_light_mode') && apex_omega_light_mode()) $ai_call_cap = 0;
         foreach ($post_ids as $pid) {
             // اگر نزدیک سقف زمان/حافظه هستیم، بقیه را به اجرای بعدی بسپار
             if ((microtime(true) - $t_start) > $soft_limit
                 || (memory_get_usage(true) / 1048576) > $mem_limit
                 || Trace::memory_hot($hot_bytes)) {
                 $timed_out = true;
-                Trace::log('bulk:stop-budget', ['t' => round(microtime(true) - $t_start, 1), 'mem' => Trace::memory_used_mb()]);
+                $stopped_reason = 'budget';
+                Trace::log('bulk:stop-budget', ['t' => round(microtime(true) - $t_start, 1), 'mem' => Trace::memory_used_mb(), 'hot' => round(Trace::hot_threshold()/1048576)]);
                 break;
             }
             $pid = (int)$pid;

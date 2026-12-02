@@ -550,9 +550,20 @@ class Scheduler {
      */
     public static function tick(): void {
         global $wpdb;
+        // 2.2.37: در «حالت سبک» تیک فقط سبک‌ترین کارها را انجام می‌دهد:
+        // نگهبان خودکار و Evergreen هر ۳۰ دقیقه یک‌بار، بدون صف و بدون برنامه‌ها.
+        $light = function_exists('apex_omega_light_mode') && apex_omega_light_mode();
         // قفل ۲۸ ثانیه‌ای: اگر اجرای قبلی گیر کرده باشد، تیک‌های هم‌زمان روی هم نمی‌افتند
         if (!Database::acquire_lock('apex_omega_tick', 28)) {
             return; // یک اجرا همین حالا در جریان است
+        }
+        if ($light) {
+            $last = (int) get_option('apex_omega_light_tick_ts', 0);
+            if ((time() - $last) < 1800) {
+                Database::release_lock('apex_omega_tick');
+                return;
+            }
+            update_option('apex_omega_light_tick_ts', time(), false);
         }
         self::mark_run();
         $table = Database::table_schedules();
@@ -565,7 +576,7 @@ class Scheduler {
         ), ARRAY_A);
 
         try {
-            if ($rows) {
+            if ($rows && !$light) {
                 foreach ($rows as $schedule) {
                     self::execute_schedule($schedule);
                 }
@@ -579,7 +590,7 @@ class Scheduler {
                 try { \ApexOmega\Core\Evergreen::tick(); } catch (\Throwable $e) { error_log('[APEX Ω] Evergreen tick error: '.$e->getMessage()); }
             }
             // 💬 نگهبان کامنت حالا هر ۶ ساعت جدا اجرا می‌شود (apex_omega_commentor_tick) — اما fallback ایمنی هر ۵ دقیقه اگر گیت ۶ساعته جا ماند
-            if (class_exists('\\ApexOmega\\Core\\CommentGuardian') && \ApexOmega\Core\CommentGuardian::is_enabled()) {
+            if (!$light && class_exists('\\ApexOmega\\Core\\CommentGuardian') && \ApexOmega\Core\CommentGuardian::is_enabled()) {
                 try {
                     $last_ts = (int) get_option('apex_omega_commentor_last_tick_ts', 0);
                     if (!$last_ts || (time() - $last_ts >= 21600)) {
@@ -588,11 +599,13 @@ class Scheduler {
                 } catch (\Throwable $e) { error_log('[APEX Ω] Commentor fallback tick error: '.$e->getMessage()); }
             }
             // 💬 ادامهٔ دستهٔ کامنت نیمه‌کاره (اگر اجرای دستی به دلیل بودجهٔ زمانی نصفه ماند)
-            if (class_exists('\\ApexOmega\\Core\\CommentGuardian')) {
+            if (!$light && class_exists('\\ApexOmega\\Core\\CommentGuardian')) {
                 try { \ApexOmega\Core\CommentGuardian::continue_pending(); } catch (\Throwable $e) { error_log('[APEX Ω] pending comments: ' . $e->getMessage()); }
             }
             // 2.0-alpha: پردازش صف هوشمند (queue worker) — 5 job هر تیک با اولویت
-            if (class_exists('\\ApexOmega\\Core\\QueueWorker')) {
+            if ($light) {
+                // حالت سبک: صف دست‌نخورده می‌ماند تا هاست نفس بکشد
+            } elseif (class_exists('\\ApexOmega\\Core\\QueueWorker')) {
                 try { \ApexOmega\Core\QueueWorker::tick(5); } catch (\Throwable $e) { error_log('[APEX Ω] Queue tick error: '.$e->getMessage()); }
             } else {
                 // fallback سبک: اگر QueueWorker هنوز لود نشده (برای سازگاری)
@@ -729,6 +742,9 @@ class Scheduler {
      */
     public static function execute_schedule(array $schedule): void {
         global $wpdb;
+        // 2.2.37: «حالت سبک» اجرای برنامه‌های زمان‌بندی‌شده را در کرون متوقف می‌کند
+        // (گران‌ترین مسیر: نوشتن views/امتیاز + تاریخچه + لاگ ماتا).
+        if (function_exists('apex_omega_light_mode') && apex_omega_light_mode()) return;
         $table = Database::table_schedules();
         $id = (int) $schedule['id'];
         $post_id = (int) $schedule['post_id'];

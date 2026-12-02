@@ -51,7 +51,9 @@ class Analytics {
             }
             return $out0;
         }
-        $vals = $wpdb->get_col("SELECT CAST(meta_value AS UNSIGNED) FROM {$wpdb->postmeta} WHERE meta_key='views'");
+        // 2.2.37: حتی در حالت عادی هم این اسکن سقف دارد. خواندن «همهٔ» ردیف‌های
+        // views روی سایت با هزاران نوشته همان تخصیص بزرگ حافظه در wpdb بود.
+        $vals = $wpdb->get_col("SELECT CAST(meta_value AS UNSIGNED) FROM {$wpdb->postmeta} WHERE meta_key='views' LIMIT 20000");
         $out = array_fill_keys(array_keys($buckets), 0);
         foreach ($vals as $v) {
             $v=(int)$v;

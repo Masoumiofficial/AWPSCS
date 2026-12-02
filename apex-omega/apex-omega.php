@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.2.36
+ * Version:           2.2.37
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('APEX_OMEGA_VERSION', '2.2.36');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.2.37');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -74,6 +74,12 @@ if (!function_exists('apex_omega_fatal_guard')) {
             if (count($recent_ours) >= 3) {
                 $data['disabled_until'] = time() + 1800;
                 update_option('apex_omega_safe_mode', $data['disabled_until'], false);
+            }
+            // 2.2.37: خطای حافظه در wpdb یعنی «این هاست زیر بار سنگین می‌شکند» ⟶
+            // خودکار حالت سبک روشن شود (قابل خاموش کردن با یک کلیک).
+            if (stripos($msg, 'memory size') !== false) {
+                update_option('apex_omega_light_mode', 1, false);
+                update_option('apex_omega_light_auto_on', ['at' => time(), 'why' => substr($msg, 0, 160)], false);
             }
             // 2.2.36: قفل «عملیات سنگین».
             // Fatal کمبود حافظه در فایل خود افزونه نیست (class-wpdb.php) و به همین

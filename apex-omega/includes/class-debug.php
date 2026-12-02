@@ -65,13 +65,38 @@ class Trace {
      *   ۲) آستانهٔ بحرانی را برمی‌گرداند تا حلقه‌ها قبل از مرگ توقف کنند.
      */
     public static function raise_memory(int $target_mb = 512): int {
+        // 2.2.37: تلاش چندمرحله‌ای — بعضی هاست‌ها فقط تا یک سقف اجازه می‌دهند
         $cur = self::memory_limit_bytes();
         $target = $target_mb * 1048576;
-        if ($cur > 0 && $cur < $target) @ini_set('memory_limit', $target_mb . 'M');
-        $new = self::memory_limit_bytes();
-        $limit = ($new > 0) ? $new : $target;
-        // آستانهٔ بحرانی: ۸۰٪ سقف (یا سقف فعلی اگر کمتر بود)
-        return (int) ($limit * 0.8);
+        if ($cur > 0 && $cur < $target) {
+            foreach ([$target_mb, 512, 384, 256] as $try) {
+                if ($try * 1048576 <= self::memory_limit_bytes()) continue;
+                @ini_set('memory_limit', $try . 'M');
+                if (self::memory_limit_bytes() > $cur) break;
+            }
+        }
+        return self::hot_threshold();
+    }
+
+    /**
+     * 2.2.37: آستانهٔ «حافظه داغ» = ۷۵٪ سقف واقعی، با حداقل ۳۲MB فاصله تا سقف.
+     * قبلاً این عدد ثابت 256MB بود؛ روی هاست 512M هیچ‌وقت گرم نمی‌شد و
+     * حلقه‌ها تا لحظهٔ Fatal ادامه می‌دادند.
+     */
+    public static function hot_threshold(): int {
+        $limit = self::memory_limit_bytes();
+        if ($limit <= 0) return 384 * 1048576;
+        $auto = (int) ($limit * 0.75);
+        $auto = min($auto, $limit - (32 * 1048576));
+        if ($auto < 16 * 1048576) $auto = (int) ($limit * 0.6);
+        return max(8 * 1048576, $auto);
+    }
+
+    /** 2.2.37: فاصله تا سقف حافظه (بایت) — ‎-1 یعنی نامحدود */
+    public static function memory_left(): int {
+        $limit = self::memory_limit_bytes();
+        if ($limit <= 0) return -1;
+        return max(0, $limit - memory_get_usage(true));
     }
 
     public static function memory_limit_bytes(): int {
@@ -89,7 +114,7 @@ class Trace {
 
     /** آیا به آستانهٔ خطر حافظه رسیده‌ایم؟ (برای توقف امن حلقه‌ها) */
     public static function memory_hot(int $threshold = 0): bool {
-        if ($threshold <= 0) $threshold = (int) apply_filters('apex_omega_memory_hot_bytes', 256 * 1048576);
+        if ($threshold <= 0) $threshold = (int) apply_filters('apex_omega_memory_hot_bytes', self::hot_threshold());
         return memory_get_usage(true) >= $threshold;
     }
 
@@ -219,6 +244,16 @@ class Trace {
                     $GLOBALS['apex_q_buf'] = array_slice($GLOBALS['apex_q_buf'], -self::Q_KEEP);
                 }
                 $GLOBALS['apex_q_total'] = (int) ($GLOBALS['apex_q_total'] ?? 0) + 1;
+                // 2.2.37: ردپای زنده از هر کوئری گران (SELECT بدون LIMIT روی جدول‌های بزرگ)
+                // تا اگر همان لحظه Fatal شد، مقصر در لاگ باشد و نیاز به بازتولید نباشد.
+                if (preg_match('/^\s*SELECT\b/i', $q) && !preg_match('/\bLIMIT\b/i', $q) && $len > 120) {
+                    $fp = self::log_file();
+                    if (is_file($fp) && (int) @filesize($fp) > self::LOG_MAX_BYTES) @unlink($fp);
+                    @file_put_contents($fp, sprintf(
+                        "[%s] Q: unbounded SELECT (%dB) mem=%sMB :: %s\n",
+                        gmdate('Y-m-d H:i:s'), $len, self::memory_used_mb(), substr($q, 0, 300)
+                    ), FILE_APPEND | LOCK_EX);
+                }
                 // بزرگ‌ترین کوئری این ریکوئست را هم نگه دار
                 if (!isset($GLOBALS['apex_q_max_len']) || $len > (int) $GLOBALS['apex_q_max_len']) {
                     $GLOBALS['apex_q_max_len'] = $len;
