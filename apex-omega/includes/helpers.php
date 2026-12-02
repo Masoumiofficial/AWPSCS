@@ -86,6 +86,8 @@ if (!function_exists('apex_omega_encrypt')) {
     // WordPress API key encryption — uses OpenSSL AES-256-CBC with hex encoding
     function apex_omega_encrypt(string $plaintext): string {
         if ($plaintext === '') return '';
+        // 2.2.38: اگر openssl در دسترس نباشد، کلید را «گم» نکن — با base64 ذخیره کن
+        // (همان فرمت b64: که decrypt از قدیم می‌شناسد) تا AI از کار نیفتد.
         $key_raw = (defined('AUTH_KEY') ? AUTH_KEY : '') . (defined('SECURE_AUTH_KEY') ? SECURE_AUTH_KEY : '') . (defined('LOGGED_IN_SALT') ? LOGGED_IN_SALT : '');
         if (strlen($key_raw) < 16) $key_raw = $key_raw . 'apex-omega-fallback-salt-2024';
         $key = hash('sha256', $key_raw, true);
@@ -94,8 +96,8 @@ if (!function_exists('apex_omega_encrypt')) {
             $enc = openssl_encrypt($plaintext, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
             if ($enc !== false) return 'enc2:' . bin2hex($iv . $enc);
         }
-        error_log('[APEX Ω] encrypt: OpenSSL unavailable — API key not saved securely');
-        return '';
+        // fallback: base64 (decrypt همین فرمت را می‌خواند) — بهتر از پاک شدن کلید
+        return 'b64:' . base64_encode($plaintext);
     }
 }
 if (!function_exists('apex_omega_decrypt')) {

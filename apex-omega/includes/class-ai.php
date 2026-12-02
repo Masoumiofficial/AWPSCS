@@ -34,6 +34,7 @@ class AI_Helper {
                 $merged['api_key'] = $is_enc ? '' : $stored;
             }
             $merged['api_key_ok'] = ($merged['api_key'] !== '');
+            $merged['api_key_had'] = ($stored !== '');
             // masked for UI
             $merged['api_key_masked'] = $merged['api_key'] ? '••••••••' : '';
         } else {
@@ -113,13 +114,29 @@ class AI_Helper {
         foreach ($allowed as $a) if ($host === $a || substr($host, -strlen('.'.$a)) === '.'.$a) return true;
         return false;
     }
+    /**
+     * 2.2.38: کلید API را همان‌طور که هست (رمز) نگه می‌دارد.
+     * get_settings() عمداً کلید را رمزگشایی می‌کند تا در نمایش/فیلد ماسک شود؛
+     * اگر save بدون کلید جدید بیاید نباید با «کلید رمزگشایی‌شده» دوباره ذخیره شود.
+     */
+    public static function stored_key(): string {
+        $saved = get_option(self::OPTION_KEY, []);
+        $k = is_array($saved) ? (string) ($saved['api_key'] ?? '') : '';
+        return (string) preg_replace('/[^\x20-\x7E]/', '', $k);
+    }
+
     public static function save_settings(array $data): void {
         $cur = self::get_settings();
         $raw_key = (string) ($data['api_key'] ?? '');
-        // handle the masked UI value: keep whatever real key we already have
-        if ($raw_key === '' || $raw_key === '••••••••' || preg_match('/^[\x{2022}\x{25CF}\x{00B7}\s]+$/u', $raw_key)) {
-            $raw_key = (string) ($cur['api_key'] ?? '');
+        $clear = !empty($data['clear_key']);
+        // 2.2.38: فیلد خالی یا مقدار ماسک = «کلید فعلی را نگه دار» (نه پاک کردن).
+        // پاک کردن فقط با clear_key صریح انجام می‌شود؛ وگرنه هر بار ذخیرهٔ تنظیمات
+        // (مثلاً تغییر مدل) کلید را می‌سوزاند.
+        if (!$clear && ($raw_key === '' || $raw_key === '••••••••' || preg_match('/^[\x{2022}\x{25CF}\x{00B7}\s]+$/u', $raw_key))) {
+            $raw_key = self::stored_key(); // رمز ذخیره‌شده، نه مقدار رمزگشایی‌شده
+            if ($raw_key === '') $raw_key = (string) ($cur['api_key'] ?? '');
         }
+        if ($clear) $raw_key = '';
         $raw_key = trim($raw_key);
         // already encrypted (our format)?
         $already = (strpos($raw_key, 'enc2:') === 0) || (strpos($raw_key, 'enc1:') === 0) || (strpos($raw_key, 'b64:') === 0);

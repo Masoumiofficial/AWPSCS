@@ -330,7 +330,9 @@ class Admin {
             // 2) هوش مصنوعی
             if (isset($_POST['apex_ai_api_key']) || isset($_POST['apex_ai_model'])) {
                 \ApexOmega\Core\AI_Helper::save_settings([
-                    'api_key'  => $_POST['apex_ai_api_key'] ?? '',
+                    // فیلد خالی = کلید قبلی حفظ شود (پاک کردن فقط با تیک صریح)
+                    'api_key'   => (string) ($_POST['apex_ai_api_key'] ?? ''),
+                    'clear_key' => !empty($_POST['apex_ai_key_clear']),
                     'model'    => $_POST['apex_ai_model'] ?? 'gpt-4o-mini',
                     'endpoint' => $_POST['apex_ai_endpoint'] ?? 'https://api.gapgpt.ir/v1/chat/completions',
                 ]);
