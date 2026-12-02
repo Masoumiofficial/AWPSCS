@@ -246,13 +246,19 @@ class Trace {
                 $GLOBALS['apex_q_total'] = (int) ($GLOBALS['apex_q_total'] ?? 0) + 1;
                 // 2.2.37: ردپای زنده از هر کوئری گران (SELECT بدون LIMIT روی جدول‌های بزرگ)
                 // تا اگر همان لحظه Fatal شد، مقصر در لاگ باشد و نیاز به بازتولید نباشد.
-                if (preg_match('/^\s*SELECT\b/i', $q) && !preg_match('/\bLIMIT\b/i', $q) && $len > 120) {
-                    $fp = self::log_file();
-                    if (is_file($fp) && (int) @filesize($fp) > self::LOG_MAX_BYTES) @unlink($fp);
-                    @file_put_contents($fp, sprintf(
-                        "[%s] Q: unbounded SELECT (%dB) mem=%sMB :: %s\n",
-                        gmdate('Y-m-d H:i:s'), $len, self::memory_used_mb(), substr($q, 0, 300)
-                    ), FILE_APPEND | LOCK_EX);
+                if (preg_match('/^\s*SELECT\b/i', $q) && !preg_match('/\bLIMIT\b/i', $q) && $len > 4000) {
+                    // 2.2.38: فقط کوئری‌های واقعاً بزرگ (نه هر SELECT وردپرسی) و حداکثر
+                    // یکی در هر ۱۰ ثانیه؛ قبلاً همین خط لاگ را از ۶KB به ۱۳۶KB رساند.
+                    $now = time();
+                    if ($now - (int) ($GLOBALS['apex_q_log_at'] ?? 0) >= 10) {
+                        $GLOBALS['apex_q_log_at'] = $now;
+                        $fp = self::log_file();
+                        if (is_file($fp) && (int) @filesize($fp) > self::LOG_MAX_BYTES) @unlink($fp);
+                        @file_put_contents($fp, sprintf(
+                            "[%s] BIG-QUERY (%dB) mem=%sMB :: %s\n",
+                            gmdate('Y-m-d H:i:s'), $len, self::memory_used_mb(), substr($q, 0, 500)
+                        ), FILE_APPEND | LOCK_EX);
+                    }
                 }
                 // بزرگ‌ترین کوئری این ریکوئست را هم نگه دار
                 if (!isset($GLOBALS['apex_q_max_len']) || $len > (int) $GLOBALS['apex_q_max_len']) {

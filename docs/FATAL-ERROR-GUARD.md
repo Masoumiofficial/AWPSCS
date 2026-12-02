@@ -132,3 +132,21 @@ E_ERROR در helpers.php:75 — Allowed memory size of 536870912 bytes exhausted
 - باگ مهم رفع شد: کلید API با فرمت `enc2:` هرگز رمزگشایی نمی‌شد و ذخیرهٔ مقدار ماسک، کلید را نابود می‌کرد.
 
 تست‌ها (php-wasm 8.2): `memory_limit=128M ⟶ hot=96M` · `512M ⟶ hot=384M` · رمزگذاری/رمزگشایی `enc2:` سالم ✅
+
+
+## ۲.۲.۳۸ — لاگ، مقصر را نام برد (peak=586MB)
+
+لاگ جدید (۱۳۶KB) این را نشان داد:
+
+```
+--- fatal: request=/wp-admin/plugin-install.php | queries=134 | max_len=1152B | mem=82MB | peak=586MB ---
+BIGGEST: UPDATE `wp_options` SET `option_value` = 'a:3:{s:6:"events";…' …(+752B)
+Q1: SELECT option_value FROM wp_options WHERE option_name = 'jetpack_sync_full_status' LIMIT 1
+```
+
+نتیجه‌ها:
+1. **کوئری‌های خود افزونه بی‌گناه‌اند.** لیست کوئری‌ها پر از کوئری‌های Jetpack / WooCommerce / ACF / Rank Math است.
+2. **مقصر شکل درخواست است، نه یک SQL خاص:** `tmp_table_size` هاست = ۳۲MB و `peak=586MB` ⟶ یک نتیجهٔ بزرگ (fetch همهٔ ردیف‌ها یا ساخت جدول موقت) کل ۵۱۲MB را می‌خورد. این دقیقاً همان چیزی است که در `class-wpdb.php:1277` بافر می‌شود.
+3. **خود لاگ داشت بزرگ می‌شد:** هر Fatal یک `UPDATE wp_options` با ۸KB داده می‌نوشت. ۲.۲.۳۸ جلوی تکرار آن را گرفت (یک‌بار در ۵ دقیقه) و ثبت زندهٔ هر SELECT بدون LIMIT را هم برداشت.
+
+اقدام بعدی (سمت هاست، بدون FTP): از cPanel → MultiPHP INI Editor مقدار `tmp_table_size` و `max_heap_table_size` را از ۳۲M به ۱۲۸M برسان.

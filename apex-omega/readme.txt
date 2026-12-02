@@ -4,7 +4,7 @@ Tags: statistics, views, kksr, ratings, scheduling, music
 Requires at least: 5.8
 Tested up to: 6.6
 Requires PHP: 7.4
-Stable tag: 2.2.37
+Stable tag: 2.2.38
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -56,6 +56,11 @@ APEX Ω آمار هر نوشته — به‌ویژه آهنگ — را با کن
 4. ویرایش گروهی
 
 == Changelog ==
+
+= 2.2.38 (2026-12-02) =
+* **لاگ خودِ افزونه مقصر را نشان داد:** خطا از `class-wpdb.php:1277` است، جایی که یک نتیجهٔ `SELECT` بافر می‌شود؛ `peak=586MB` و `mem=82MB` یعنی همهٔ ۵۱۲MB فقط برای نگه‌داشتن یک نتیجهٔ بزرگ.
+* در همان لاگ، `UPDATE wp_options` برای ذخیرهٔ خودِ لاگ، ۸KB بود — افزونه دیگر برای هر خطای تکراری، لاگ را بازنویسی نمی‌کند (حداکثر یک‌بار در ۵ دقیقه).
+* ثبت زندهٔ هر SELECT بدون LIMIT برداشته شد (خودش لاگ را ۱۳۶KB کرده بود)؛ فقط کوئری‌های بالای ۴KB و حداکثر یکی در ۱۰ ثانیه.
 
 = 2.2.37 (2026-12-01) =
 * با هر خطای «Allowed memory size» افزونه **خودکار حالت سبک** می‌شود؛ لازم نیست چیزی را دستی تنظیم کنی.

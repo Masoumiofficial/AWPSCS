@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.2.37
+ * Version:           2.2.38
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('APEX_OMEGA_VERSION', '2.2.37');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.2.38');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -63,7 +63,20 @@ if (!function_exists('apex_omega_fatal_guard')) {
                 || (stripos($msg, 'apex') !== false);
             $data = get_option('apex_omega_fatal_log', []);
             if (!is_array($data) || !isset($data['events'])) $data = ['events' => []];
-            $data['events'][] = ['at' => time(), 'ours' => $ours, 'msg' => substr($msg, 0, 240), 'file' => basename($file) . ':' . (int)($e['line'] ?? 0)];
+            // 2.2.38: «۲۲۴MB در class-wpdb» یک خطای تکراریِ ساعت‌به‌ساعت است؛ اگر هر بار
+            // یک UPDATE بزرگ در option بنویسیم، خودش بار حافظه/دیتابیس می‌سازد.
+            // پس رکورد یکسان (همان پیام + فایل) فقط هر ۵ دقیقه یک‌بار ثبت می‌شود.
+            $sig = md5($msg . '|' . basename($file) . ':' . (int)($e['line'] ?? 0));
+            if ($sig === (string) ($data['last_sig'] ?? '') && (time() - (int) ($data['last_sig_at'] ?? 0)) < 300) {
+                // رکورد یکسان در ۵ دقیقهٔ اخیر ثبت شده است: نه رکورد تازه، نه UPDATE تازه.
+                // (نوشتن مکرر همین option همان چیزی بود که لاگ را ۸KB می‌کرد و خودش
+                //  یک آپدیت سنگین روی wp_options می‌ساخت.)
+                return;
+            }
+            $data['last_sig'] = $sig;
+            $data['last_sig_at'] = time();
+            $data['count'] = (int) ($data['count'] ?? 0) + 1;
+            $data['events'][] = ['at' => time(), 'ours' => $ours, 'msg' => substr($msg, 0, 200), 'file' => basename($file) . ':' . (int)($e['line'] ?? 0)];
             $data['events'] = array_slice($data['events'], -15);
             $data['last'] = end($data['events']);
             $data['last_any'] = end($data['events']);
