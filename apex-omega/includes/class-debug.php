@@ -168,11 +168,22 @@ class Trace {
         // بازنشانی شود، هندلر باید دوباره نصب شود. با فلگ سراسری تضمین می‌شود.
         if (empty($GLOBALS['apex_logger_installed'])) {
             $GLOBALS['apex_logger_installed'] = true;
+            /**
+             * 2.2.40: فقط هشدارهای مربوط به خود افزونه ثبت می‌شوند.
+             * قبلاً هر Warning سراسری (سایر افزونه‌ها، ووکامرس، جت‌پک…) با file_put_contents
+             * در لاگ نوشته می‌شد — روی سایت پرافزونه این کار هم کندی و هم ریسک حافظه
+             * اضافه می‌کرد. حالا فیلتر مسیر داریم و خطاهای بیگانه فقط به وردپرس می‌رسند.
+             */
             set_error_handler(function ($errno, $errstr, $errfile = '', $errline = 0) {
                 if (!(error_reporting() & $errno)) return false; // با @ خاموش شده
-                if (in_array($errno, [E_WARNING, E_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR, E_CORE_WARNING, E_COMPILE_WARNING], true)) {
-                    self::file_append($errno, $errstr, $errfile, $errline);
+                if (!in_array($errno, [E_WARNING, E_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR, E_CORE_WARNING, E_COMPILE_WARNING], true)) {
+                    return false;
                 }
+                $f = str_replace('\\', '/', (string) $errfile);
+                if (stripos($f, '/apex-omega/') === false && stripos($f, 'apex_omega') === false) {
+                    return false; // خطای افزونه‌های دیگر — به ما ربطی ندارد
+                }
+                self::file_append($errno, $errstr, $errfile, $errline);
                 return false; // بگذار هندلرهای بعدی/وردپرس هم اجرا شوند
             }, 0);
         }

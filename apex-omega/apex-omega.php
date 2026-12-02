@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.2.39
+ * Version:           2.2.40
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('APEX_OMEGA_VERSION', '2.2.39');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.2.40');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -53,6 +53,12 @@ if (!function_exists('apex_omega_fatal_guard')) {
             if (!in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) return;
             $msg = (string)($e['message'] ?? '');
             $file = (string)($e['file'] ?? '');
+            // 2.2.40: حافظهٔ «قبل از مرگ» را همین اول بگیر — بعد از ثبت خطا، هر کاری
+            // (get_option / update_option) ممکن است روی هاست ۵۱۲MB دوباره Fatal بدهد.
+            $mem_peak_mb = round(memory_get_peak_usage(true) / 1048576);
+            $mem_now_mb  = round(memory_get_usage(true) / 1048576);
+            $lim_bytes   = (int) ini_get('memory_limit');
+            $lim_mb      = $lim_bytes > 0 ? round($lim_bytes / 1048576) : -1;
             // 2.2.34: روی هاست‌های واقعی Fatal معمولاً در wp-includes/class-wpdb.php یا
             // functions.php رخ می‌دهد (وقتی یک کوئری سنگین حافظه را می‌خورد)، پس شرط قبلی
             // «فقط فایل خود افزونه» خطاهای مهم را از دست می‌داد. حالا همهٔ Fatalها ثبت
@@ -66,6 +72,9 @@ if (!function_exists('apex_omega_fatal_guard')) {
             // 2.2.38: «۲۲۴MB در class-wpdb» یک خطای تکراریِ ساعت‌به‌ساعت است؛ اگر هر بار
             // یک UPDATE بزرگ در option بنویسیم، خودش بار حافظه/دیتابیس می‌سازد.
             // پس رکورد یکسان (همان پیام + فایل) فقط هر ۵ دقیقه یک‌بار ثبت می‌شود.
+            // 2.2.40: فایل کوچک «crash» — مستقل از دیتابیس، تا حتی اگر DB نتواند بنویسد
+            // (همان چیزی که در لاگ دیدیم: Fatal داخل UPDATE wp_options) مدرک داشته باشیم.
+            if (function_exists('apex_omega_crash_append')) apex_omega_crash_append($msg, $file, (int) ($e['line'] ?? 0), $mem_now_mb, $mem_peak_mb, $lim_mb);
             $sig = md5($msg . '|' . basename($file) . ':' . (int)($e['line'] ?? 0));
             if ($sig === (string) ($data['last_sig'] ?? '') && (time() - (int) ($data['last_sig_at'] ?? 0)) < 300) {
                 // رکورد یکسان در ۵ دقیقهٔ اخیر ثبت شده است: نه رکورد تازه، نه UPDATE تازه.
@@ -107,11 +116,56 @@ if (!function_exists('apex_omega_fatal_guard')) {
                     update_option('apex_omega_heavy_block_why', ['at' => time(), 'why' => 'memory-fatal'], false);
                 }
             }
-            update_option('apex_omega_fatal_log', $data, false);
+            // 2.2.40: اگر حافظه به سقف چسبیده باشد، نوشتن در دیتابیس خودش Fatal بعدی را
+            // می‌سازد. فایل crash همیشه نوشته شده است؛ اینجا فقط وقتی جا داریم بنویس.
+            if ($lim_mb < 0 || $mem_now_mb < ($lim_mb * 0.9)) {
+                update_option('apex_omega_fatal_log', $data, false);
+            }
         });
     }
 }
+if (!function_exists('apex_omega_crash_append')) {
+    /**
+     * 2.2.40: فایل `wp-content/apex-omega-crash.log` — فقط در لحظهٔ Fatal نوشته می‌شود.
+     * عمداً هیچ وابستگی‌ای به کلاس‌ها/دیتابیس ندارد تا حتی وقتی افزونه نصفه لود شده
+     * یا دیتابیس در حال مرگ است، مدرک باقی بماند.
+     */
+    function apex_omega_crash_append(string $msg, string $file, int $line, $mem = 0, $peak = 0, $lim = 0): void {
+        $dir = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : sys_get_temp_dir();
+        $f = rtrim($dir, '/\\') . '/apex-omega-crash.log';
+        if (@filesize($f) > 262144) @unlink($f);
+        $line_str = sprintf(
+            "[%s] %s | mem=%sMB peak=%sMB limit=%sMB | page=%s | ajax=%s cron=%s | user=%d | plugin=%s\n",
+            gmdate('Y-m-d H:i:s'),
+            preg_replace('/\s+/', ' ', $msg . ' @ ' . basename($file) . ':' . $line),
+            $mem, $peak, $lim,
+            isset($_SERVER['REQUEST_URI']) ? substr((string) $_SERVER['REQUEST_URI'], 0, 120) : '-',
+            (defined('DOING_AJAX') && DOING_AJAX) ? 'yes' : 'no',
+            (defined('DOING_CRON') && DOING_CRON) ? 'yes' : 'no',
+            function_exists('get_current_user_id') ? (int) get_current_user_id() : 0,
+            defined('APEX_OMEGA_VERSION') ? APEX_OMEGA_VERSION : '?'
+        );
+        @file_put_contents($f, $line_str, FILE_APPEND | LOCK_EX);
+    }
+}
 if (!defined('APEX_OMEGA_SAFE_MODE')) apex_omega_fatal_guard();
+/**
+ * 2.2.40 — کلید فرار: اگر بعد از نصب، پیشخوان یا سایت بالا نیامد، این آدرس‌ها
+ * یک‌بار کار می‌کنند و افزونه را برای ۲۴ ساعت خاموش می‌کنند (بدون نیاز به FTP):
+ *   https://example.com/wp-admin/?apex_panic=1&apex_panic_key=<SECURE_AUTH_KEY>
+ * برای جلوگیری از سوءاستفاده، به کلید امنیتی خود سایت گره خورده است.
+ */
+if (!empty($_GET['apex_panic']) && !defined('APEX_OMEGA_SAFE_MODE')) {
+    $k = (string) ($_GET['apex_panic_key'] ?? '');
+    $expect = defined('SECURE_AUTH_KEY') ? (string) SECURE_AUTH_KEY : '';
+    if ($expect !== '' && $k !== '' && hash_equals($expect, $k)) {
+        update_option('apex_omega_safe_mode', time() + DAY_IN_SECONDS, false);
+        update_option('apex_omega_panic_at', time(), false);
+        if (!headers_sent()) header('Content-Type: text/plain; charset=utf-8');
+        echo 'APEX Ω: safe mode ON for 24h. Plugin is disabled.';
+        exit;
+    }
+}
 if (!defined('APEX_OMEGA_SAFE_MODE')) {
     $__apex_safe_until = (int) get_option('apex_omega_safe_mode', 0);
     if ($__apex_safe_until && $__apex_safe_until > time()) {
@@ -139,48 +193,101 @@ if (!defined('APEX_OMEGA_SAFE_MODE')) {
 }
 
 require_once APEX_OMEGA_DIR . 'includes/helpers.php';
-require_once APEX_OMEGA_DIR . 'includes/class-debug.php'; // 2.2.32 — ردگیر خطای مهم
+/**
+ * 2.2.40 — «حصار ایمنی» بارگذاری.
+ * اگر یکی از فایل‌ها به‌دلیل آپلود ناقص/نسخهٔ PHP خراب باشد، وردپرس فقط
+ * «خطای مهم» می‌دهد و کاربر هیچ توضیحی نمی‌بیند. حالا هر فایل جداگانه با
+ * try/catch و پیام روشن در لاگ داخلی بارگذاری می‌شود و افزونه به‌جای مرگ،
+ * با پیام «کدام فایل خراب است» بالا می‌آید.
+ */
+if (!function_exists('apex_omega_boot_log')) {
+    /**
+     * 2.2.40: «دفترچهٔ راه‌اندازی» — هر مرحله از لود افزونه در
+     * wp-content/apex-omega-boot.log نوشته می‌شود. اگر افزونه وسط لود بمیرد،
+     * آخرین خط می‌گوید دقیقاً کدام فایل/مرحله مقصر بوده.
+     */
+    function apex_omega_boot_log(string $line): void {
+        static $n = 0;
+        $n++;
+        if ($n > 120) return; // سقف نوشتن
+        $dir = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : sys_get_temp_dir();
+        $f = rtrim($dir, '/\\') . '/apex-omega-boot.log';
+        if (@is_file($f) && @filesize($f) > 131072) @unlink($f);
+        @file_put_contents($f, sprintf("[%s] %s\n", gmdate('Y-m-d H:i:s'), $line), FILE_APPEND | LOCK_EX);
+    }
+}
+
+if (!function_exists('apex_omega_require')) {
+    /** بارگذاری امن یک فایل افزونه؛ خطا را لاگ می‌کند و هرگز صفحهٔ «خطای مهم» نمی‌دهد */
+    function apex_omega_require(string $rel): bool {
+        $path = APEX_OMEGA_DIR . $rel;
+        if (!is_readable($path)) {
+            $GLOBALS['apex_load_failures'][] = $rel . ' (missing)';
+            apex_omega_boot_log('MISSING ' . $rel);
+            if (class_exists('\ApexOmega\Core\Trace')) {
+                \ApexOmega\Core\Trace::file_append_raw(sprintf("[%s] LOAD: missing file %s\n", gmdate('Y-m-d H:i:s'), $rel));
+            }
+            return false;
+        }
+        apex_omega_boot_log('load ' . $rel);
+        try {
+            require_once $path;
+            return true;
+        } catch (\Throwable $e) {
+            $GLOBALS['apex_load_failures'][] = $rel . ' (' . $e->getMessage() . ')';
+            apex_omega_boot_log('FAIL ' . $rel . ' :: ' . $e->getMessage());
+            if (class_exists('\ApexOmega\Core\Trace')) {
+                \ApexOmega\Core\Trace::file_append_raw(sprintf(
+                    "[%s] LOAD FAIL: %s :: %s in %s:%d\n",
+                    gmdate('Y-m-d H:i:s'), $rel, $e->getMessage(), basename($e->getFile()), $e->getLine()
+                ));
+            }
+            return false;
+        }
+    }
+}
+apex_omega_require('includes/class-debug.php'); // 2.2.32 — ردگیر خطای مهم
 // 2.2.34: لاگ داخلی در wp-content/apex-omega-error.log — بدون نیاز به debug.log هاست
 if (class_exists('\\ApexOmega\\Core\\Trace') && method_exists('\\ApexOmega\\Core\\Trace', 'install_error_logger')) {
     \ApexOmega\Core\Trace::install_error_logger();
     // 2.2.35: ردیاب کوئری — برای فهمیدن «کدام کوئری ۲۲۴MB خواست»
     \ApexOmega\Core\Trace::install_query_trace();
 }
-require_once APEX_OMEGA_DIR . 'includes/class-database.php';
-require_once APEX_OMEGA_DIR . 'includes/class-validator.php';
-require_once APEX_OMEGA_DIR . 'includes/class-adapter-kksr.php';
-require_once APEX_OMEGA_DIR . 'includes/class-adapter-views.php';
-require_once APEX_OMEGA_DIR . 'includes/class-history.php';
-require_once APEX_OMEGA_DIR . 'includes/class-scheduler.php';
-require_once APEX_OMEGA_DIR . 'includes/class-tier.php';
-require_once APEX_OMEGA_DIR . 'includes/class-analytics.php';
-require_once APEX_OMEGA_DIR . 'includes/class-export.php';
-require_once APEX_OMEGA_DIR . 'includes/class-ai.php';
-require_once APEX_OMEGA_DIR . 'includes/class-artist.php';
-require_once APEX_OMEGA_DIR . 'includes/class-provider.php';
-require_once APEX_OMEGA_DIR . 'includes/class-evergreen.php';
-require_once APEX_OMEGA_DIR . 'includes/class-autowatch.php';
-require_once APEX_OMEGA_DIR . 'includes/class-comment.php';
-require_once APEX_OMEGA_DIR . 'includes/class-activator.php';
-require_once APEX_OMEGA_DIR . 'includes/class-deactivator.php';
-require_once APEX_OMEGA_DIR . 'includes/class-rest.php';
-require_once APEX_OMEGA_DIR . 'includes/class-rest-v2.php';
-require_once APEX_OMEGA_DIR . 'includes/class-simulator.php';
-require_once APEX_OMEGA_DIR . 'includes/class-queue-worker.php';
-require_once APEX_OMEGA_DIR . 'includes/class-cli.php';
+foreach ([
+    'includes/class-database.php', 'includes/class-validator.php', 'includes/class-adapter-kksr.php',
+    'includes/class-adapter-views.php', 'includes/class-history.php', 'includes/class-scheduler.php',
+    'includes/class-tier.php', 'includes/class-analytics.php', 'includes/class-export.php',
+    'includes/class-ai.php', 'includes/class-artist.php', 'includes/class-provider.php',
+    'includes/class-evergreen.php', 'includes/class-autowatch.php', 'includes/class-comment.php',
+    'includes/class-activator.php', 'includes/class-deactivator.php', 'includes/class-rest.php',
+    'includes/class-rest-v2.php', 'includes/class-simulator.php', 'includes/class-queue-worker.php',
+    'includes/class-cli.php', 'includes/class-ajax.php', 'includes/class-apex-omega.php',
+] as $__apex_rel) apex_omega_require($__apex_rel);
+unset($__apex_rel);
 if (defined('WP_CLI') && WP_CLI) {
     add_action('init', function(){ if (class_exists('\\ApexOmega\\Core\\CLI')) \ApexOmega\Core\CLI::register(); }, 20);
 }
-require_once APEX_OMEGA_DIR . 'includes/class-ajax.php';
-require_once APEX_OMEGA_DIR . 'includes/class-apex-omega.php';
-
 if (is_admin()) {
-    require_once APEX_OMEGA_DIR . 'admin/class-admin.php';
-    require_once APEX_OMEGA_DIR . 'admin/class-metabox.php';
-    require_once APEX_OMEGA_DIR . 'admin/class-bulk.php';
+    apex_omega_require('admin/class-admin.php');
+    apex_omega_require('admin/class-metabox.php');
+    apex_omega_require('admin/class-bulk.php');
 }
 
-require_once APEX_OMEGA_DIR . 'public/class-public.php';
+apex_omega_require('public/class-public.php');
+
+/**
+ * 2.2.40 — اگر فایلی بارگذاری نشد، به‌جای سکوت، در پیشخوان بگو کدام فایل.
+ * (این حالت وقتی رخ می‌دهد که آپلود zip ناقص بوده یا نسخهٔ PHP ناسازگار است.)
+ */
+if (!empty($GLOBALS['apex_load_failures']) && is_array($GLOBALS['apex_load_failures'])) {
+    add_action('admin_notices', function () {
+        if (!function_exists('current_user_can') || !current_user_can('manage_options')) return;
+        echo '<div class="notice notice-error"><p><strong>APEX Ω:</strong> '
+            . esc_html('این فایل‌ها بارگذاری نشدند — افزونهٔ ناقص آپلود شده است: ')
+            . '<code>' . esc_html(implode(', ', $GLOBALS['apex_load_failures'])) . '</code> '
+            . esc_html('(دوباره همین zip را از Releases نصب کن.)') . '</p></div>';
+    });
+}
 
 function apex_omega(): \ApexOmega\Core\Plugin {
     static $instance = null;
@@ -195,8 +302,17 @@ register_deactivation_hook(__FILE__, ['\ApexOmega\Core\Deactivator', 'deactivate
 register_uninstall_hook(__FILE__, ['\ApexOmega\Core\Activator', 'uninstall']);
 
 add_action('plugins_loaded', function () {
+    apex_omega_boot_log('phase=plugins_loaded start');
     load_plugin_textdomain('apex-omega', false, dirname(APEX_OMEGA_BASENAME) . '/languages');
-    apex_omega()->init();
+    try {
+        apex_omega()->init();
+    } catch (\Throwable $e) {
+        // 2.2.40: هر خطای کشندهٔ راه‌اندازی فقط لاگ می‌شود، نه صفحهٔ «خطای مهم»
+        apex_omega_boot_log('INIT FAIL :: ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine());
+        if (function_exists('apex_omega_crash_append')) {
+            apex_omega_crash_append('INIT FAIL: ' . $e->getMessage(), $e->getFile(), (int) $e->getLine());
+        }
+    }
     // 1.9.4: مهاجرت DB خودکار بدون نیاز به reactivate (jobs + is_complete)
     add_action('init', function() {
         $dbv = get_option('apex_omega_db_version', '0');
