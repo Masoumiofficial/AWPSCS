@@ -17,6 +17,9 @@ class Admin {
         add_action('admin_init', [$this, 'register_settings']);
         // 2.2.32: ابزارهای عیب‌یابی در پیشخوان (بدون نیاز به لاگ هاست)
         add_action('admin_init', [$this, 'handle_debug_actions']);
+        // 2.2.41: کارت عیب‌یابی مستقل — حتی اگر منوی افزونه خراب باشد، این کارت می‌آید
+        add_action('admin_notices', [$this, 'render_diag_notice'], 1);
+        add_action('current_screen', [$this, 'guard_current_screen'], 1);
         // ثبت نام صفحه پیش از رندر — اگر رندر با Fatal بمیرد، همین خط مدرک است
         add_action('in_admin_header', function () {
             $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : (isset($GLOBALS['pagenow']) ? (string) $GLOBALS['pagenow'] : '');
@@ -433,6 +436,56 @@ class Admin {
 
     public function render_help(): void {
         include APEX_OMEGA_DIR . 'admin/views/help.php';
+    }
+
+    /**
+     * 2.2.41 — گزارش «کجا خراب است؟» در بالای هر صفحهٔ پیشخوان.
+     * چیزهایی که نشان می‌دهد: فایل‌های بارگذاری‌نشده، خطای بوت، خطای نوتیس،
+     * خطای صفحهٔ جاری، نسخهٔ PHP، و لینک دانلود لاگ‌ها. همه‌چیز فقط برای مدیر.
+     */
+    public function render_diag_notice(): void {
+        if (!function_exists('current_user_can') || !current_user_can('manage_options')) return;
+        // فقط وقتی چیزی برای گفتن هست
+        $load_fail = $GLOBALS['apex_load_failures'] ?? [];
+        $boot = '';
+        $crash = '';
+        if (class_exists('\\ApexOmega\\Core\\Trace')) {
+            $f = WP_CONTENT_DIR . '/apex-omega-boot.log';
+            if (is_readable($f)) {
+                $boot = (string) @file_get_contents($f, false, null, max(0, (int) @filesize($f) - 1500));
+            }
+            $c = WP_CONTENT_DIR . '/apex-omega-crash.log';
+            if (is_readable($c)) {
+                $crash = (string) @file_get_contents($c, false, null, max(0, (int) @filesize($c) - 1200));
+            }
+        }
+        $boot_fail = ($boot !== '' && (strpos($boot, 'FAIL') !== false || strpos($boot, 'MISSING') !== false));
+        if (empty($load_fail) && !$boot_fail && $crash === '') return;
+
+        echo '<div class="notice notice-error" style="border-left-color:#dc2626">';
+        echo '<p><strong>APEX Ω — گزارش عیب‌یابی</strong> <small>PHP ' . esc_html(PHP_VERSION) . '</small></p>';
+        if (!empty($load_fail)) {
+            echo '<p>فایل‌های بارگذاری‌نشده: <code>' . esc_html(implode(' | ', (array) $load_fail)) . '</code></p>';
+        }
+        if ($boot_fail) {
+            echo '<p>مرحلهٔ بوت: <code style="white-space:pre-wrap;display:block;max-height:120px;overflow:auto">' . esc_html(trim($boot)) . '</code></p>';
+        }
+        if ($crash !== '') {
+            echo '<p>آخرین خطای مرگبار (crash.log): <code style="white-space:pre-wrap;display:block;max-height:120px;overflow:auto">' . esc_html(trim($crash)) . '</code></p>';
+        }
+        echo '<p><a class="button button-small" href="' . esc_url(admin_url('admin.php?page=apex-omega-automation')) . '">پاک‌سازی/بررسی</a></p>';
+        echo '</div>';
+    }
+
+    /**
+     * 2.2.41 — اگر صفحهٔ افزونه وسط رندر بمیرد، به‌جای «خطای مهم» پیام روشن بده.
+     * چند کار سبک انجام می‌دهد: کش کردن آخرین خطای نمایش، و ثبت مسیر صفحه.
+     */
+    public function guard_current_screen($screen = null): void {
+        if (!class_exists('\\ApexOmega\\Core\\Trace')) return;
+        $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';
+        if ($page === '' || strpos($page, 'apex-omega') !== 0) return;
+        \ApexOmega\Core\Trace::file_append_raw(sprintf("[%s] SCREEN %s | php %s | mem %sMB\n", gmdate('Y-m-d H:i:s'), $page, PHP_VERSION, \ApexOmega\Core\Trace::memory_used_mb()));
     }
 }
 

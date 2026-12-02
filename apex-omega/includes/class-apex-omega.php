@@ -148,7 +148,25 @@ class Plugin {
         $this->purge_cache(...$args);
     }
 
+    /**
+     * 2.2.41: «نوتیس هیچ‌وقت نباید پیشخوان را بشکند».
+     * هر نوتیس جداگانه در try/catch اجرا می‌شود؛ اگر دادهٔ بد/کلاس ناموجود باعث خطا
+     * شد، نوتیس رد می‌شود و بقیهٔ پیشخوان سالم می‌ماند.
+     */
     public function admin_notices(): void {
+        try {
+            $this->render_admin_notices();
+        } catch (\Throwable $e) {
+            if (class_exists('\\ApexOmega\\Core\\Trace')) {
+                \ApexOmega\Core\Trace::file_append_raw(sprintf(
+                    "[%s] NOTICE FAIL: %s @ %s:%d\n",
+                    gmdate('Y-m-d H:i:s'), $e->getMessage(), basename($e->getFile()), $e->getLine()
+                ));
+            }
+        }
+    }
+
+    private function render_admin_notices(): void {
         if (get_transient('apex_omega_activated')) {
             delete_transient('apex_omega_activated');
             echo '<div class="notice notice-success is-dismissible"><p><strong>APEX Ω</strong> ' . esc_html__('با موفقیت فعال شد. به منوی «آمار پیشرفته» بروید.', 'apex-omega') . '</p></div>';
@@ -165,7 +183,18 @@ class Plugin {
 
         // ⏱ کرون مرده است؟ (این همان چیزی است که «چند روز هیچ تغییری نکرد» را توضیح می‌دهد)
         if (apex_omega_user_can_manage() && class_exists('\\ApexOmega\\Core\\Scheduler')) {
-            $h = \ApexOmega\Core\Scheduler::health();
+            try {
+                $h = \ApexOmega\Core\Scheduler::health();
+            } catch (\Throwable $e) {
+                $h = [];
+                if (class_exists('\\ApexOmega\\Core\\Trace')) {
+                    \ApexOmega\Core\Trace::file_append_raw(sprintf("[%s] HEALTH FAIL: %s\n", gmdate('Y-m-d H:i:s'), $e->getMessage()));
+                }
+            }
+            if (!is_array($h) || !isset($h['cron_disabled'])) {
+                $h = [];
+            }
+            if ($h) {
             $rep = $h['report'] ?? [];
             $url = admin_url('admin.php?page=apex-omega-automation');
             $outdated = (bool) apply_filters('apex_omega_show_stale_notice', !empty($h['is_stalled']));
@@ -199,13 +228,14 @@ class Plugin {
                 }
                 echo ' <a href="' . esc_url($url) . '">' . esc_html__('جزئیات', 'apex-omega') . '</a></p></div>';
             }
-            $ai = $h['ai'];
+            $ai = $h['ai'] ?? [];
             if (!empty($ai['down'])) {
                 $url2 = admin_url('admin.php?page=apex-omega-settings');
                 echo '<div class="notice notice-warning"><p><strong>APEX Ω:</strong> ' . esc_html__('سرویس هوش مصنوعی پاسخ نمی‌دهد — کامنت‌ها فعلاً بدون AI (از استخر محلی) ساخته می‌شوند.', 'apex-omega');
                 if (!empty($ai['last_failure']['reason'])) echo ' <small>' . esc_html($ai['last_failure']['reason']) . '</small>';
                 echo ' <a href="' . esc_url($url2) . '">' . esc_html__('تنظیمات AI', 'apex-omega') . '</a></p></div>';
             }
+            } // end if ($h) — 2.2.41
         }
 
         // 🧯 2.2.37: پیشنهاد روشن کردن حالت سبک برای هاست‌های کم‌حافظه (512MB یا کمتر)
@@ -274,7 +304,10 @@ class Plugin {
         if (apex_omega_user_can_manage()) {
             global $wpdb;
             $table = Database::table_schedules();
-            $needs = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $table WHERE status = %s", 'needs_review'));
+            // 2.2.41: اگر جدول ساخته نشده باشد، این کوئری خطای دیتابیس می‌دهد و
+            // وردپرس صفحهٔ «خطای مهم» نشان می‌دهد. اول وجود جدول را چک کن.
+            $has_table = ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table)) === $table);
+            $needs = $has_table ? (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $table WHERE status = %s", 'needs_review')) : 0;
             if ($needs > 0) {
                 $url = admin_url('admin.php?page=apex-omega');
                 echo '<div class="notice notice-warning"><p>' . sprintf(esc_html__('%s برنامه نیازمند بررسی وجود دارد.', 'apex-omega'), $needs) . ' <a href="' . esc_url($url) . '">' . esc_html__('مشاهده', 'apex-omega') . '</a></p></div>';

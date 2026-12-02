@@ -2,7 +2,8 @@
 
 | نسخه | فایل | لینک دانلود مستقیم |
 |---|---|---|
-| **2.2.40** (آخرین) | `apex-omega-2.2.40.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.40.zip |
+| **2.2.41** (آخرین) | `apex-omega-2.2.41.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.41.zip |
+| 2.2.40 | `apex-omega-2.2.40.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.40.zip |
 | 2.2.39 | `apex-omega-2.2.39.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.39.zip |
 | 2.2.38 | `apex-omega-2.2.38.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.38.zip |
 | 2.2.37 | `apex-omega-2.2.37.zip` | https://raw.githubusercontent.com/Masoumiofficial/AWPSCS/arena/41de3a96-awpscs/build/apex-omega-2.2.37.zip |

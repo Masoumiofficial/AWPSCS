@@ -162,6 +162,24 @@ class Scheduler {
      * همه چیز از دیتابیس خوانده می‌شود، پس حتی اگر کرون مرده باشد درست جواب می‌دهد.
      */
     public static function health(): array {
+        // 2.2.41: این تابع در هر صفحهٔ پیشخوان اجرا می‌شود؛ هر خطای محیطی اینجا
+        // قبلاً کل پیشخوان را با «خطای مهم» می‌انداخت. حالا نسخهٔ «امن» را می‌دهیم.
+        try {
+            return self::health_body();
+        } catch (\Throwable $e) {
+            return [
+                'cron_disabled' => (defined('DISABLE_WP_CRON') && DISABLE_WP_CRON),
+                'alternate_cron' => false, 'next_main' => 0, 'next_main_human' => '', 'overdue_main' => 0,
+                'next_comment' => 0, 'last_run' => 0, 'last_run_human' => '', 'minutes_since_last_run' => -1,
+                'missed' => 0, 'cron_lock' => 0, 'engines' => [], 'engine_off' => false,
+                'is_stalled' => false, 'no_work' => false, 'is_dead' => false, 'report' => [],
+                'ai' => ['endpoint' => '', 'configured' => false, 'last_failure' => [], 'down' => false],
+                'health_error' => $e->getMessage(),
+            ];
+        }
+    }
+
+    private static function health_body(): array {
         $now = time();
         $next = wp_next_scheduled(self::CRON_HOOK);
         $next_c = wp_next_scheduled(self::COMMENT_HOOK);

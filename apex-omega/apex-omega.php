@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.2.40
+ * Version:           2.2.41
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -20,7 +20,47 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('APEX_OMEGA_VERSION', '2.2.40');define('APEX_OMEGA_FILE', __FILE__);
+/**
+ * 2.2.41 — «پنجرهٔ نجات»: خواندن لاگ‌ها بدون ورود به پیشخوان.
+ * چون وقتی پیشخوان خطای مهم می‌دهد، هیچ دکمه‌ای در دسترس نیست.
+ * آدرس (فقط برای کسی که کلید امنیتی سایت را دارد):
+ *   https://example.com/?apex_diag=<SECURE_AUTH_KEY>
+ * خروجی متنی: نسخه، PHP، حافظه، boot.log، crash.log، error.log، آخرین خطاها.
+ */
+if (!empty($_GET['apex_diag'])) {
+    $__k = (string) $_GET['apex_diag'];
+    $__expect = defined('SECURE_AUTH_KEY') ? (string) SECURE_AUTH_KEY : '';
+    if ($__expect !== '' && hash_equals($__expect, $__k)) {
+        if (!headers_sent()) header('Content-Type: text/plain; charset=utf-8');
+        $__dir = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : __DIR__;
+        $__out = [];
+        $__out[] = 'APEX Ω diagnostics — ' . gmdate('Y-m-d H:i:s') . ' UTC';
+        $__out[] = 'PHP ' . PHP_VERSION . ' | memory_limit=' . ini_get('memory_limit') . ' | used=' . round(memory_get_usage(true) / 1048576) . 'MB';
+        $__out[] = 'plugin version: (file may not have loaded)';
+        $__out[] = 'ABSPATH=' . ABSPATH;
+        foreach (['apex-omega-boot.log', 'apex-omega-crash.log', 'apex-omega-error.log', 'debug.log'] as $__f) {
+            $__p = rtrim($__dir, '/\\') . '/' . $__f;
+            $__out[] = '';
+            $__out[] = '===== ' . $__f . ' =====';
+            if (!is_readable($__p)) { $__out[] = '(not found at ' . $__p . ')'; continue; }
+            $__sz = (int) @filesize($__p);
+            $__out[] = '(size ' . $__sz . ' bytes, showing last 8KB)';
+            $__fh = @fopen($__p, 'rb');
+            if ($__fh) {
+                if ($__sz > 8192) @fseek($__fh, $__sz - 8192);
+                $__out[] = (string) @stream_get_contents($__fh);
+                @fclose($__fh);
+            }
+        }
+        echo implode("\n", $__out);
+        exit;
+    }
+    if (!headers_sent()) header('Content-Type: text/plain; charset=utf-8');
+    echo 'APEX Ω diagnostics: wrong key.';
+    exit;
+}
+
+define('APEX_OMEGA_VERSION', '2.2.41');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
