@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.3.1
+ * Version:           2.3.2
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -36,8 +36,55 @@ if (!empty($_GET['apex_diag'])) {
         $__out = [];
         $__out[] = 'APEX Ω diagnostics — ' . gmdate('Y-m-d H:i:s') . ' UTC';
         $__out[] = 'PHP ' . PHP_VERSION . ' | memory_limit=' . ini_get('memory_limit') . ' | used=' . round(memory_get_usage(true) / 1048576) . 'MB';
-        $__out[] = 'plugin version: (file may not have loaded)';
+        // 2.3.2: دیاگ قبل از بالا بردن حافظه اجرا می‌شود؛ پس خودش هم سقف را می‌سنجد
+        $__raw = trim((string) @ini_get('memory_limit'));
+        if ($__raw !== '' && $__raw !== '-1') {
+            $__b = (float) $__raw;
+            if (strtolower(substr($__raw, -1)) === 'g') $__b *= 1073741824;
+            elseif (strtolower(substr($__raw, -1)) === 'm') $__b *= 1048576;
+            elseif (strtolower(substr($__raw, -1)) === 'k') $__b *= 1024;
+            if ($__b < 1024 * 1048576) {
+                $__out[] = 'note: memory_limit is below 1024M — the plugin will try to raise it to 1G at load; '
+                    . 'if the host refuses, add memory_limit = 1024M in php.ini / hPanel.';
+            }
+        }
+        if (!empty($GLOBALS['apex_mem_raise'])) {
+            $__mr = $GLOBALS['apex_mem_raise'];
+            $__out[] = 'memory raise: ' . ($__mr['from'] ?? '?') . ' -> ' . ($__mr['to'] ?? '?') . (!empty($__mr['ok']) ? ' (applied)' : ' (refused by host)');
+        }
+        $__out[] = 'plugin version: ' . (defined('APEX_OMEGA_VERSION') ? APEX_OMEGA_VERSION : '(file did not reach the constant)');
         $__out[] = 'ABSPATH=' . ABSPATH;
+        /**
+         * 2.3.2: «چه چیزی ۲۲۴ مگابایت می‌خواهد؟» — بدون هیچ پلاگین دیگری.
+         * گزارش لاگ نشان داد مرگ در کوئری ۱۳۴ و در فایل وردپرس رخ می‌دهد؛ پس
+         * باید بدانیم کدام گزینهٔ autoload یا کدام جدول، آن حجم را اشغال کرده است.
+         * این بخش فقط با کلید امنیتی در دسترس است و هیچ چیزی را تغییر نمی‌دهد.
+         */
+        global $wpdb;
+        if (is_object($wpdb)) {
+            $__out[] = '';
+            $__out[] = '===== database / memory culprits =====';
+            $__tot = $wpdb->get_row("SELECT COUNT(*) AS n, SUM(LENGTH(option_value)) AS b FROM {$wpdb->options}", ARRAY_A);
+            if ($__tot) $__out[] = 'wp_options rows=' . (int) $__tot['n'] . ' total=' . round(((int) $__tot['b']) / 1048576, 1) . 'MB';
+            $__auto = $wpdb->get_row("SELECT COUNT(*) AS n, SUM(LENGTH(option_value)) AS b FROM {$wpdb->options} WHERE autoload IN ('yes','on','auto')", ARRAY_A);
+            if ($__auto) $__out[] = 'autoloaded rows=' . (int) $__auto['n'] . ' total=' . round(((int) $__auto['b']) / 1048576, 1) . 'MB  <-- this is loaded on EVERY request';
+            $__big = $wpdb->get_results("SELECT option_name, LENGTH(option_value) AS b, autoload FROM {$wpdb->options} WHERE LENGTH(option_value) > 1048576 ORDER BY b DESC LIMIT 12", ARRAY_A);
+            if ($__big) {
+                $__out[] = 'options bigger than 1MB:';
+                foreach ($__big as $__r) $__out[] = '  ' . round(((int) $__r['b']) / 1048576, 1) . 'MB  autoload=' . $__r['autoload'] . '  ' . $__r['option_name'];
+            }
+            $__tables = $wpdb->get_results('SHOW TABLE STATUS', ARRAY_A);
+            if ($__tables) {
+                $__out[] = 'tables (top 10 by data size):';
+                usort($__tables, function ($a, $b) { return (int) ($b['Data_length'] ?? 0) <=> (int) ($a['Data_length'] ?? 0); });
+                foreach (array_slice($__tables, 0, 10) as $__t) {
+                    $__out[] = '  ' . round(((int) ($__t['Data_length'] ?? 0)) / 1048576, 1) . 'MB  ' . ($__t['Name'] ?? '?') . '  rows~' . ($__t['Rows'] ?? '?');
+                }
+            }
+            $__jq = $wpdb->get_var("SHOW TABLES LIKE '{$wpdb->prefix}jetpack_sync_queue'");
+            $__out[] = 'jetpack_sync_queue table: ' . ($__jq ? 'EXISTS (' . (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}jetpack_sync_queue") . ' rows)' : 'none');
+            $__out[] = 'PHP memory_limit now=' . ini_get('memory_limit') . ' | peak this request=' . round(memory_get_peak_usage(true) / 1048576) . 'MB';
+        }
         foreach (['apex-omega-boot.log', 'apex-omega-crash.log', 'apex-omega-error.log', 'debug.log'] as $__f) {
             $__p = rtrim($__dir, '/\\') . '/' . $__f;
             $__out[] = '';
@@ -60,7 +107,7 @@ if (!empty($_GET['apex_diag'])) {
     exit;
 }
 
-define('APEX_OMEGA_VERSION', '2.3.1');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.3.2');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -257,6 +304,44 @@ if (!defined('APEX_OMEGA_SAFE_MODE')) {
     }
 }
 
+/**
+ * 2.3.2 — «یک قدم جلوتر از مرگ».
+ *
+ * لاگ ۲.۳.۱ نشان داد محافظ ما درست کار کرد (`limit=512MB`، «create_tables deferred»)
+ * ولی سایت باز هم در `class-wpdb.php:1277` مرد: کوئری ۱۳۴، یک تخصیص ۲۲۴MB.
+ * آخرین کوئری‌ها ووکامرس/جت‌پک بودند و صفحه هم `plugins.php` (صفحهٔ خود وردپرس) —
+ * یعنی مرگ قبل از آن‌که کد ما بتواند کاری بکند رخ می‌دهد، چون مصرف از قبل بالاست.
+ * تنها جای «جلوتر» که در اختیار ماست، همین خط اول افزونه است: قبل از هر بار
+ * سنگینی، سقف حافظه را همان‌جا بالا ببر. هیچ کلاس/دیتابیسی لازم نیست.
+ */
+if (!function_exists('apex_omega_early_memory_headroom')) {
+    function apex_omega_early_memory_headroom(): void {
+        $raw = trim((string) @ini_get('memory_limit'));
+        if ($raw === '' || $raw === '-1') return;                 // از قبل نامحدود
+        $bytes = (float) $raw;
+        switch (strtolower(substr($raw, -1))) {
+            case 'g': $bytes *= 1073741824; break;
+            case 'm': $bytes *= 1048576; break;
+            case 'k': $bytes *= 1024; break;
+        }
+        $target = 1024 * 1048576;                                  // ۱ گیگابایت
+        // اگر از قبل ۱GB یا بیشتر است، دست نزن
+        if ($bytes >= $target) return;
+        // 2.3.2: فقط وقتی لازم است که سقف کمتر از ۲× مصرف فعلی باشد — یعنی نزدیک لبه
+        // ایستاده‌ایم. روی هاست سالم (مثلاً ۲۵۶M و مصرف ۳۰MB) هیچ تغییری نمی‌دهیم.
+        if ($bytes > (memory_get_usage(true) * 2.5)) return;
+        $ret = @ini_set('memory_limit', '1024M');
+        $now = (string) @ini_get('memory_limit');
+        // 2.3.2: نتیجه را ثبت کن — اگر میزبان اجازهٔ بالا بردن نداد، همین را باید
+        // در صفحهٔ تشخیص/لاگ ببینیم، نه اینکه فکر کنیم «بالا رفت».
+        $GLOBALS['apex_mem_raise'] = ['from' => $raw, 'to' => $now, 'ok' => ($now !== $raw), 'ret' => $ret];
+        if (function_exists('apex_omega_boot_log') && !empty($GLOBALS['apex_boot_log_ready'])) {
+            apex_omega_boot_log('memory: early raise ' . $raw . ' -> ' . $now . (($now !== $raw) ? '' : ' (host refused)'));
+        }
+    }
+}
+apex_omega_early_memory_headroom();
+
 require_once APEX_OMEGA_DIR . 'includes/helpers.php';
 /**
  * 2.2.40 — «حصار ایمنی» بارگذاری.
@@ -310,6 +395,13 @@ if (!function_exists('apex_omega_require')) {
             return false;
         }
     }
+}
+// 2.3.2: حالا که دفترچهٔ راه‌اندازی تعریف شده، نتیجهٔ بالا بردن حافظه را ثبت کن
+if (!empty($GLOBALS['apex_mem_raise']) && function_exists('apex_omega_boot_log')) {
+    $__mr = $GLOBALS['apex_mem_raise'];
+    apex_omega_boot_log('memory: early raise ' . ($__mr['from'] ?? '?') . ' -> ' . ($__mr['to'] ?? '?')
+        . (empty($__mr['ok']) ? ' (host refused — needs php.ini)' : ''));
+    unset($__mr);
 }
 apex_omega_require('includes/class-debug.php'); // 2.2.32 — ردگیر خطای مهم
 // 2.2.34: لاگ داخلی در wp-content/apex-omega-error.log — بدون نیاز به debug.log هاست

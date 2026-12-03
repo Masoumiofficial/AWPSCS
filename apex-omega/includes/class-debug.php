@@ -274,7 +274,12 @@ class Trace {
             preg_replace('/\s+/', ' ', $msg),
             $file,
             $line,
-            isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : (defined('DOING_AJAX') && DOING_AJAX ? 'ajax' : (defined('DOING_CRON') && DOING_CRON ? 'cron' : 'front')),
+            // 2.3.2: در پیشخوان، صفحه‌هایی مثل plugins.php/?activate=true پارامتر page
+            // ندارند و قبلاً «front» ثبت می‌شد — همین باعث سردرگمی در لاگ بود.
+            isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page']))
+                : ((defined('DOING_AJAX') && DOING_AJAX) ? 'ajax'
+                : ((defined('DOING_CRON') && DOING_CRON) ? 'cron'
+                : (isset($_SERVER['REQUEST_URI']) && strpos((string) $_SERVER['REQUEST_URI'], '/wp-admin/') !== false ? 'admin' : 'front'))),
             function_exists('get_current_user_id') ? (int) get_current_user_id() : 0,
             self::memory_used_mb()
         );
