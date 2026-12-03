@@ -49,6 +49,27 @@ class Database {
 
     public static function create_tables(): void {
         global $wpdb;
+        /**
+         * 2.3.1 — «قبل از ساختن، جا را بسنج».
+         *
+         * activation-smoke نشان داد موقع فعال‌سازی، dbDelta هفت جدول را یکی‌یکی
+         * می‌سازد و روی هاستی که خودش با ۸۲MB مصرف و Fatal حافظه دست‌وپنجه نرم
+         * می‌کند همین کار می‌تواند آخرین نی باشد. اگر جا نداریم، جداول ساخته
+         * نمی‌شوند ولی افزونه هم نمی‌میرد: یک گزینه ثبت می‌شود و در اولین
+         * ریکوئستی که جا داشت یا با یک کلیک از پیشخوان، دوباره تلاش می‌شود.
+         */
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) {
+            update_option('apex_omega_db_pending', time(), false);
+            if (class_exists('\\ApexOmega\\Core\\Trace')) {
+                \ApexOmega\Core\Trace::file_append_raw(sprintf(
+                    "[%s] DB: create_tables deferred (memory tight, used=%sMB limit=%sMB)\n",
+                    gmdate('Y-m-d H:i:s'),
+                    round(memory_get_usage(true) / 1048576),
+                    function_exists('apex_omega_memory_limit_mb') ? apex_omega_memory_limit_mb() : -1
+                ));
+            }
+            return;
+        }
         $charset = $wpdb->get_charset_collate();
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
@@ -178,6 +199,7 @@ class Database {
         dbDelta($sql4);
 
         update_option('apex_omega_db_version', self::VERSION);
+        delete_option('apex_omega_db_pending');
     }
 
     public static function drop_tables(bool $force = false): void {
@@ -210,6 +232,14 @@ class Database {
         // پاکسازی قفل‌های منقضی
         $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE expires_at_gmt < %s", $now_gmt));
 
+        // اگر جدول قفل‌ها ساخته نشده باشد (مهاجرت نیمه‌کاره)، قفل را با transient بگیر
+        if ($wpdb->get_var("SHOW TABLES LIKE '$table'") !== $table) {
+            $tkey = 'apex_lock_' . md5($key);
+            if (get_transient($tkey)) return false;
+            set_transient($tkey, $owner, $ttl_seconds);
+            return true;
+        }
+
         // تلاش برای درج — 1.9.4 JOB-02: INSERT IGNORE برای جلوگیری از race دو process همزمان (خطای PK را سایلنت کن)
         $result = $wpdb->query($wpdb->prepare(
             "INSERT IGNORE INTO $table (lock_key, locked_at, locked_at_gmt, expires_at, expires_at_gmt, owner) VALUES (%s,%s,%s,%s,%s,%s)",
@@ -228,6 +258,10 @@ class Database {
         global $wpdb;
         $table = self::table_locks();
         $owner = get_transient('apex_lock_' . md5($key));
+        if ($owner && $wpdb->get_var("SHOW TABLES LIKE '$table'") !== $table) {
+            delete_transient('apex_lock_' . md5($key)); // قفل transient
+            return;
+        }
         if ($owner) {
             $wpdb->delete($table, ['lock_key' => $key, 'owner' => $owner]);
             delete_transient('apex_lock_' . md5($key));

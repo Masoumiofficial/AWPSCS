@@ -50,13 +50,39 @@ class Ajax {
             'apex_clear_hits',
             'apex_apply_premium_selected',
             'apex_reseed_artist',
+            'apex_start_reseed_job',
+            'apex_start_trend_job',
+            'apex_process_reseed_chunk',
+            'apex_reseed_job_status',
             'apex_apply_comments_selected',
             'apex_comment_stats_selected',
+            'apex_cron_health',
+            'apex_cron_fix',
+            'apex_run_tick',
+            'apex_automation_pause_all',
+            'apex_automation_resume_all',
         ];
         foreach ($actions as $a) {
             add_action('wp_ajax_' . $a, [__CLASS__, 'router']);
         }
     }
+
+    /** اکشن‌هایی که روی هاست کم‌حافظه می‌توانند سایت را بیندازند (2.2.36) */
+    const HEAVY_ACTIONS = [
+        'apex_apply_comments_selected',
+        'apex_apply_premium_selected',
+        'apex_apply_tier',
+        'apex_start_tier_job',
+        'apex_process_tier_chunk',
+        'apex_apply_weight_sync',
+        'apex_start_weight_sync_job',
+        'apex_process_weight_chunk',
+        'apex_start_reseed_job',
+        'apex_process_reseed_chunk',
+        'apex_reseed_artist',
+        'apex_bulk_apply',
+        'apex_run_tick',
+    ];
 
     public static function router(): void {
         $action = str_replace('wp_ajax_', '', current_action());
@@ -75,6 +101,21 @@ class Ajax {
             wp_send_json_error(['message' => 'نشانه امنیتی نامعتبر (nonce) — صفحه را رفرش کنید.'], 403);
         }
 
+        // 2.2.36: اگر قفل «عملیات سنگین» فعال است، صریح بگو — به‌جای صفحهٔ خطا
+        if (in_array($action, self::HEAVY_ACTIONS, true) && function_exists('apex_omega_heavy_allowed') && !apex_omega_heavy_allowed()) {
+            wp_send_json_error([
+                'message' => 'به دلیل چند خطای حافظه، عملیات سنگین موقتاً قفل شده است. '
+                    . number_format_i18n((int) ceil(apex_omega_heavy_block_seconds() / 60)) . ' دقیقه دیگر دوباره تلاش کن. '
+                    . 'در این فاصله «آمار خودکار» و نمایش صفحات کار می‌کند.',
+                'code' => 'heavy_blocked',
+                'retry_after_min' => (int) ceil(apex_omega_heavy_block_seconds() / 60),
+            ], 429);
+        }
+        // 2.2.32: ردگیر — اگر همین اکشن با Fatal بمیرد، نامش در پنل می‌ماند
+        $GLOBALS['apex_t0'] = microtime(true);
+        \ApexOmega\Core\Trace::begin('ajax:' . $action);
+        // هر خطای PHP/باگ در هندلر → پاسخ JSON خوانا (به‌جای صفحهٔ «خطای مهم در این وب‌سایت»)
+        try {
         switch ($action) {
             case 'apex_save_manual':
                 self::save_manual();
@@ -106,6 +147,11 @@ class Ajax {
             case 'apex_apply_tier':
                 self::apply_tier();
                 break;
+            case 'apex_cron_health': self::cron_health(); break;
+            case 'apex_cron_fix': self::cron_fix(); break;
+            case 'apex_run_tick': self::run_tick(); break;
+            case 'apex_automation_pause_all': self::automation_pause_all(); break;
+            case 'apex_automation_resume_all': self::automation_resume_all(); break;
             case 'apex_ai_suggest':
                 self::ai_suggest();
                 break;
@@ -187,6 +233,18 @@ class Ajax {
             case 'apex_process_weight_chunk':
                 self::process_weight_chunk();
                 break;
+            case 'apex_start_reseed_job':
+                self::start_reseed_job();
+                break;
+            case 'apex_start_trend_job':
+                self::start_trend_job();
+                break;
+            case 'apex_process_reseed_chunk':
+                self::process_reseed_chunk();
+                break;
+            case 'apex_reseed_job_status':
+                self::reseed_job_status();
+                break;
             case 'apex_toggle_hit':
                 self::toggle_hit();
                 break;
@@ -214,6 +272,27 @@ class Ajax {
             default:
                 wp_send_json_error(['message' => 'اکشن نامعتبر'], 400);
         }
+        } catch (\Throwable $e) {
+            self::log_runtime_error($e, $action);
+            wp_send_json_error([
+                'message' => 'خطای اجرایی: ' . $e->getMessage(),
+                'detail'  => basename($e->getFile()) . ':' . $e->getLine(),
+                'action'  => $action,
+            ], 500);
+        }
+    }
+
+    // ثبت خطای اجرایی برای دیدن در پنل (بدون نیاز به دسترسی به لاگ هاست)
+    public static function log_runtime_error(\Throwable $e, string $where = ''): void {
+        $opt = get_option('apex_omega_last_error', []);
+        if (!is_array($opt)) $opt = [];
+        $opt['at'] = time();
+        $opt['where'] = $where ?: $opt['where'];
+        $opt['message'] = substr(preg_replace('/\s+/', ' ', $e->getMessage()), 0, 300);
+        $opt['file'] = basename($e->getFile()) . ':' . $e->getLine();
+        $opt['count'] = (int)($opt['count'] ?? 0) + 1;
+        update_option('apex_omega_last_error', $opt, false);
+        error_log('[APEX Ω] ' . $where . ' — ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
     }
 
     private static function save_manual(): void {
@@ -567,6 +646,66 @@ class Ajax {
         wp_send_json_success($res);
     }
 
+    private static function cron_health(): void {
+        wp_send_json_success(\ApexOmega\Core\Scheduler::health());
+    }
+
+    // یک کلیک: کرون را از نو بساز + موتورها را روشن کن + یک تیک واقعی بزن
+    private static function cron_fix(): void {
+        @set_time_limit(120);
+        \ApexOmega\Core\Scheduler::ensure_cron();
+        $resume = !empty($_POST['resume']);
+        if ($resume) \ApexOmega\Core\Scheduler::resume_all();
+        // فقط زمان را ثبت نکن — یک دور واقعی هم بزن تا آمار همان حالا حرکت کند
+        $run = \ApexOmega\Core\Scheduler::run_all(1);
+        wp_send_json_success([
+            'message' => 'زمان‌بندی دوباره ساخته شد' . ($resume ? ' و موتورها روشن شدند' : '') . ' — ' . self::run_tick_summary($run),
+            'run'     => $run,
+            'health'  => \ApexOmega\Core\Scheduler::health(),
+        ]);
+    }
+
+    // «اجرای فوری یک تیک» — واقعاً موتورها را اجرا می‌کند (قبلاً فقط کامنت را صدا می‌زد)
+    private static function run_tick(): void {
+        @set_time_limit(180);
+        $big = !empty($_POST['deep']);
+        if ($big) {
+            add_filter('apex_omega_autowatch_batch', function () { return 120; }, 99);
+            add_filter('apex_omega_evergreen_batch', function () { return 80; }, 99);
+        }
+        $run = \ApexOmega\Core\Scheduler::run_all($big ? 2 : 1);
+        wp_send_json_success([
+            'message' => self::run_tick_summary($run),
+            'run'     => $run,
+            'health'  => \ApexOmega\Core\Scheduler::health(),
+        ]);
+    }
+
+    // پیام قابل‌فهم برای کاربر: چه چیزی عوض شد، و اگر نشد چرا
+    private static function run_tick_summary(array $run): string {
+        $fa = function ($n) { return function_exists('number_format_i18n') ? number_format_i18n($n) : (string)$n; };
+        $total = (int)($run['changed'] ?? 0);
+        if ($total > 0) {
+            $msg = $fa($total) . ' تغییر ثبت شد (بازدید: ' . $fa((int)$run['views']) . ' · امتیاز/رأی: ' . $fa((int)$run['casts']) . ' · کامنت: ' . $fa((int)$run['comments']) . ')';
+        } else {
+            $msg = 'هیچ تغییری ثبت نشد';
+        }
+        if (!empty($run['notes'])) {
+            $msg .= ' — ' . implode(' ', array_slice($run['notes'], 0, 3));
+        }
+        return $msg;
+    }
+
+    private static function automation_pause_all(): void {
+        $done = \ApexOmega\Core\Scheduler::pause_all();
+        wp_send_json_success(['message' => 'همهٔ موتورها خاموش شد: ' . implode('، ', $done)]);
+    }
+
+    private static function automation_resume_all(): void {
+        $done = \ApexOmega\Core\Scheduler::resume_all();
+        wp_send_json_success(['message' => 'همهٔ موتورها روشن شد: ' . implode('، ', $done)]);
+    }
+
     private static function ai_suggest(): void {
         global $wpdb;
         $total = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type='post' AND post_status='publish'");
@@ -580,16 +719,15 @@ class Ajax {
         $data = [
             'api_key' => $_POST['api_key'] ?? '',
             'model' => $_POST['model'] ?? 'gpt-4o-mini',
-            'endpoint' => $_POST['endpoint'] ?? 'https://api.gapgpt.app/v1/chat/completions',
+            'endpoint' => $_POST['endpoint'] ?? 'https://api.gapgpt.ir/v1/chat/completions',
             'provider' => 'gapgpt',
         ];
-        // اگر کاربر •••• فرستاد، نگه دار
-        if ($data['api_key'] === '••••••••' || $data['api_key'] === '') {
+        // اگر کاربر •••• فرستاد (یعنی فیلد دست نخورده)، کلید قبلی نگه داشته شود
+        if ($data['api_key'] === '••••••••') {
             $cur = \ApexOmega\Core\AI_Helper::get_settings();
-            if (empty($_POST['api_key']) || $_POST['api_key'] === '••••••••') {
-                $data['api_key'] = $cur['api_key'];
-            }
+            $data['api_key'] = $cur['api_key'];
         }
+        // خالی فرستادن = حذف کلید و خاموش شدن AI (قبلاً نادیده گرفته می‌شد)
         \ApexOmega\Core\AI_Helper::save_settings($data);
         wp_send_json_success(['message'=>'ذخیره شد']);
     }
@@ -700,6 +838,8 @@ class Ajax {
             'max_comments' => isset($_POST['max_comments']) ? (int)$_POST['max_comments'] : null,
             'daily_growth' => isset($_POST['daily_growth']) ? (int)$_POST['daily_growth'] : null,
             'max_per_post' => isset($_POST['max_per_post']) ? (int)$_POST['max_per_post'] : null,
+            'close_after_batch' => isset($_POST['close_after_batch']) ? (int)$_POST['close_after_batch'] : null,
+            'mention_title' => isset($_POST['mention_title']) ? (int)$_POST['mention_title'] : null,
             'batch' => isset($_POST['batch']) ? (int)$_POST['batch'] : null,
             'only_recent_days' => isset($_POST['only_recent_days']) ? (int)$_POST['only_recent_days'] : null,
         ];
@@ -801,7 +941,9 @@ class Ajax {
         if (is_string($ids)) $ids = json_decode(stripslashes($ids), true) ?: explode(',', $ids);
         $ids = array_map('intval', (array)$ids);
         $clear = !empty($_POST['clear_first']);
+        \ApexOmega\Core\Trace::log('save_hits', ['n' => count($ids), 'clear' => $clear ? 1 : 0]);
         $res = \ApexOmega\Core\ArtistManager::save_hits($ids, $clear);
+        \ApexOmega\Core\Trace::log('save_hits:done', ['saved' => (int)($res['saved'] ?? 0)]);
         wp_send_json_success($res);
     }
     private static function suggest_hits(): void {
@@ -819,9 +961,45 @@ class Ajax {
         $term_id = (int)($_POST['term_id'] ?? 0);
         $tax = sanitize_text_field($_POST['taxonomy'] ?? '');
         if ($tax === '__auto__') $tax = '';
-        $res = \ApexOmega\Core\ArtistManager::reseed_artist_variance($term_id, $tax);
+        $rmin = isset($_POST['range_min']) && $_POST['range_min'] !== '' ? (int)$_POST['range_min'] : null;
+        $rmax = isset($_POST['range_max']) && $_POST['range_max'] !== '' ? (int)$_POST['range_max'] : null;
+        if ($rmin !== null) { $rmin = max(1000, min(12000000, $rmin)); }
+        if ($rmax !== null) { $rmax = max(1000, min(12000000, $rmax)); }
+        $res = \ApexOmega\Core\ArtistManager::reseed_artist_variance($term_id, $tax, $rmin, $rmax);
         if (empty($res['success'])) wp_send_json_error($res, 400);
         wp_send_json_success($res);
+    }
+    private static function start_reseed_job(): void {
+        $term_id = (int)($_POST['term_id'] ?? 0);
+        $tax = sanitize_text_field($_POST['taxonomy'] ?? '');
+        if ($tax === '__auto__') $tax = '';
+        $rmin = isset($_POST['range_min']) && $_POST['range_min'] !== '' ? (int)$_POST['range_min'] : null;
+        $rmax = isset($_POST['range_max']) && $_POST['range_max'] !== '' ? (int)$_POST['range_max'] : null;
+        $chunk = isset($_POST['chunk_size']) ? max(5,min(50,(int)$_POST['chunk_size'])) : 15;
+        if ($rmin !== null) { $rmin = max(1000, min(12000000, $rmin)); }
+        if ($rmax !== null) { $rmax = max(1000, min(12000000, $rmax)); }
+        $res = \ApexOmega\Core\ArtistManager::start_reseed_job($term_id, $tax, $rmin, $rmax, $chunk);
+        if (empty($res['success'])) wp_send_json_error($res, 400);
+        wp_send_json_success($res);
+    }
+    private static function start_trend_job(): void {
+        $chunk = isset($_POST['chunk_size']) ? max(5, min(50, (int)$_POST['chunk_size'])) : 10;
+        $res = \ApexOmega\Core\ArtistManager::start_reseed_job(0, '', null, null, $chunk, true);
+        if (empty($res['success'])) wp_send_json_error($res, 400);
+        wp_send_json_success($res);
+    }
+    private static function process_reseed_chunk(): void {
+        $exec = sanitize_text_field($_POST['execution_id'] ?? $_POST['exec'] ?? '');
+        $chunk = isset($_POST['chunk_size']) ? max(5,min(50,(int)$_POST['chunk_size'])) : 0;
+        $res = \ApexOmega\Core\ArtistManager::process_reseed_chunk($exec, $chunk);
+        if (empty($res['success'])) wp_send_json_error($res, 400);
+        wp_send_json_success($res);
+    }
+    private static function reseed_job_status(): void {
+        $exec = sanitize_text_field($_POST['execution_id'] ?? '');
+        $job = \ApexOmega\Core\Database::get_job($exec);
+        if (!$job) wp_send_json_error(['message'=>'کار یافت نشد'],404);
+        wp_send_json_success(['job'=>$job,'percent'=> $job['total']? round((int)$job['processed']/(int)$job['total']*100,1):0 ]);
     }
     private static function apply_premium_selected(): void {
         $with_comments = !empty($_POST['with_comments']);
@@ -843,6 +1021,8 @@ class Ajax {
         if (!in_array($mode, ['add','set'], true)) $mode = 'add';
         $only_zero = !empty($_POST['only_zero']);
         $is_premium = isset($_POST['is_premium']) ? (!empty($_POST['is_premium']) ? true : false) : null;
+        // 2.2.32: AI در افزودن گروهی پیش‌فرض خاموش است (تند و بدون ریسک Timeout)
+        $use_ai = !empty($_POST['use_ai']);
         // فیلتر منبع: selected-works (پیش‌فرض) یا همه فیلتر فعلی؟
         $source = isset($_POST['source_ids']) ? sanitize_text_field($_POST['source_ids']) : 'selected';
         $ids = [];
@@ -855,11 +1035,64 @@ class Ajax {
             $ids = \ApexOmega\Core\ArtistManager::get_selected_works_ids(5000);
         }
         if (empty($ids)) wp_send_json_error(['message'=>'هیچ پستی در دسته selected-works یافت نشد.'], 400);
-        $res = \ApexOmega\Core\CommentGuardian::bulk_apply_to_ids($ids, $min, $max, [
+        @set_time_limit(300);
+        // 2.2.32: ردگیر — اگر ریکوئست بمیرد، آخرین مرحله در پنل می‌ماند
+        $GLOBALS['apex_t0'] = microtime(true);
+        \ApexOmega\Core\Trace::begin('ajax:apply_comments_selected posts=' . count($ids));
+        // پست‌های نیمه‌کارهٔ اجرای قبلی اول صف را می‌گیرند (هیچ پیشرفتی دور ریخته نمی‌شود)
+        $prev_pending = get_option('apex_omega_comments_pending_ids', []);
+        if (is_array($prev_pending) && $prev_pending) {
+            $prev_pending = array_values(array_filter(array_map('intval', $prev_pending)));
+            $ids = array_values(array_unique(array_merge($prev_pending, $ids)));
+        }
+        // بودجهٔ زمانی نرم: اگر تعداد پست‌ها زیاد است، هر بار فقط بخشی پردازش شود
+        // تا ریکوئست با ۵۰۴/Timeout نکشد (که صفحهٔ «خطای مهم» می‌دهد).
+        $t0 = microtime(true);
+        $per_post = max(1, $max);
+        $budget = (float) apply_filters('apex_omega_comment_ajax_seconds', 18.0); // ثانیه — محافظه‌کارانه برای هاست‌های اشتراکی
+        $cap_by_budget = (int) max(3, floor($budget / (0.35 + 0.06 * $per_post)));
+        $batch_ids = $ids;
+        $remaining = [];
+        if (count($ids) > $cap_by_budget) {
+            $batch_ids = array_slice($ids, 0, $cap_by_budget);
+            $remaining = array_slice($ids, $cap_by_budget);
+            update_option('apex_omega_comments_pending_ids', $remaining, false);
+        } else {
+            delete_option('apex_omega_comments_pending_ids');
+        }
+        update_option('apex_omega_comments_pending_opts', [
+            'min' => $min, 'max' => $max, 'mode' => $mode,
+            'only_zero' => $only_zero, 'is_premium' => $is_premium, 'use_ai' => $use_ai,
+        ], false);
+        \ApexOmega\Core\Trace::log('ajax:batch', ['n' => count($batch_ids), 'cap' => $cap_by_budget, 'min' => $min, 'max' => $max]);
+        $res = \ApexOmega\Core\CommentGuardian::bulk_apply_to_ids($batch_ids, $min, $max, [
             'mode' => $mode,
             'only_zero' => $only_zero,
             'is_premium' => $is_premium,
+            'use_ai' => $use_ai,
         ]);
+        \ApexOmega\Core\Trace::log('ajax:batch-returned', ['comments' => (int)($res['applied_comments'] ?? 0)]);
+        if (is_array($res)) {
+            if (!empty($res['timed_out'])) {
+                // نیمه‌کاره ماند → باقی را برای تیک بعدی نگه دار
+                $done_ids = array_map(function ($d) { return (int)($d['post_id'] ?? 0); }, (array)($res['details'] ?? []));
+                $left = array_values(array_diff($batch_ids, $done_ids));
+                $remaining = array_merge($left, $remaining);
+                if ($remaining) update_option('apex_omega_comments_pending_ids', $remaining, false);
+            }
+            $res['processed_posts'] = count($batch_ids);
+            $res['remaining_posts'] = count($remaining);
+            $res['total_posts'] = count($ids);
+            $res['elapsed'] = round(microtime(true) - $t0, 1);
+            if ($remaining && empty($res['timed_out'])) {
+                $res['message'] = ($res['message'] ?? '') . ' — ' . number_format_i18n(count($batch_ids))
+                    . ' آهنگ در این اجرا پردازش شد؛ ' . number_format_i18n(count($remaining))
+                    . ' آهنگ باقی مانده، دوباره دکمه را بزن (یا چند دقیقه صبر کن تا تیک خودکار ادامه دهد).';
+            } elseif ($remaining && !empty($res['timed_out'])) {
+                $res['message'] = ($res['message'] ?? '') . ' — زمان اجرا پر شد؛ ' . number_format_i18n(count($remaining))
+                    . ' آهنگ در صف ماند و در تیک بعدی (۵ دقیقه) خودکار ادامه می‌یابد.';
+            }
+        }
         if (empty($res['success'])) wp_send_json_error($res, 400);
         wp_send_json_success($res);
     }

@@ -33,7 +33,27 @@ class Analytics {
             '10M+'  => [10000001, 1000000000],
         ];
         // 1.9.3 PERF-02: یک کوئری به جای 8 — PHP bucketing
-        $vals = $wpdb->get_col("SELECT CAST(meta_value AS UNSIGNED) FROM {$wpdb->postmeta} WHERE meta_key='views'");
+        // 2.2.35: اینجا هم سقف حافظه لازم است؛ خواندن همهٔ متاهای views روی سایت
+        // بزرگ می‌تواند همان Fatal «Allowed memory size exhausted» را بسازد.
+        if (class_exists('\\ApexOmega\\Core\\Trace')) \ApexOmega\Core\Trace::raise_memory(512);
+        $out0 = array_fill_keys(array_keys($buckets), 0);
+        // 2.2.36: در «حالت سبک» یا وقتی قفل عملیات سنگین فعال است، این اسکن
+        // (خواندن همهٔ متاهای views) انجام نمی‌شود؛ به‌جایش شمارش گروهی سبک.
+        $light = (function_exists('apex_omega_light_mode') && apex_omega_light_mode())
+            || (function_exists('apex_omega_heavy_allowed') && !apex_omega_heavy_allowed());
+        if ($light) {
+            foreach ($buckets as $label => $range) {
+                $cnt = (int) $wpdb->get_var($wpdb->prepare(
+                    "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key='views' AND CAST(meta_value AS UNSIGNED) BETWEEN %d AND %d",
+                    $range[0], $range[1]
+                ));
+                $out0[$label] = $cnt;
+            }
+            return $out0;
+        }
+        // 2.2.37: حتی در حالت عادی هم این اسکن سقف دارد. خواندن «همهٔ» ردیف‌های
+        // views روی سایت با هزاران نوشته همان تخصیص بزرگ حافظه در wpdb بود.
+        $vals = $wpdb->get_col("SELECT CAST(meta_value AS UNSIGNED) FROM {$wpdb->postmeta} WHERE meta_key='views' LIMIT 20000");
         $out = array_fill_keys(array_keys($buckets), 0);
         foreach ($vals as $v) {
             $v=(int)$v;

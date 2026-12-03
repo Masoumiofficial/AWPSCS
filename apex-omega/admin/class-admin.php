@@ -11,19 +11,114 @@ use ApexOmega\Core\Scheduler;
 use ApexOmega\Core\Validator;
 
 class Admin {
+    /**
+     * 2.3.0: تمام صفحه‌های افزونه با همین قابلیت باز می‌شوند و
+     * apex_omega_user_can_manage() هم همان را (به‌همراه manage_options) قبول دارد.
+     * قبلاً اگر قابلیت روی نقش ادمین ثبت نشده بود، منوها با «شما دسترسی لازم برای
+     * مشاهدهٔ این صفحه را ندارید» مواجه می‌شدند، در حالی که صفحه‌های REST باز بودند.
+     */
+    const CAP = 'apex_manage_statistics';
+
     public function __construct() {
         add_action('admin_menu', [$this, 'menus']);
         add_action('admin_enqueue_scripts', [$this, 'assets']);
         add_action('admin_init', [$this, 'register_settings']);
+        // 2.2.32: ابزارهای عیب‌یابی در پیشخوان (بدون نیاز به لاگ هاست)
+        add_action('admin_init', [$this, 'handle_debug_actions']);
+        // 2.2.41: کارت عیب‌یابی مستقل — حتی اگر منوی افزونه خراب باشد، این کارت می‌آید
+        add_action('admin_notices', [$this, 'render_diag_notice'], 1);
+        add_action('current_screen', [$this, 'guard_current_screen'], 1);
+        // ثبت نام صفحه پیش از رندر — اگر رندر با Fatal بمیرد، همین خط مدرک است
+        add_action('in_admin_header', function () {
+            $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : (isset($GLOBALS['pagenow']) ? (string) $GLOBALS['pagenow'] : '');
+            \ApexOmega\Core\Trace::log('admin-page:' . $page);
+        }, 1);
+    }
+
+    /**
+     * 2.2.32: هر صفحهٔ افزونه داخل try/catch رندر می‌شود.
+     * قبلاً اگر وسط رندر یک صفحه خطای PHP رخ می‌داد، کاربر فقط صفحهٔ
+     * «یک خطای مهم در این وب‌سایت وجود دارد» را می‌دید و هیچ سرنخی نداشت.
+     * حالا صفحه باز می‌ماند، منوی وردپرس سالم است و پیام دقیق خطا + فایل:خط
+     * همان‌جا نشان داده می‌شود.
+     */
+    private function page(string $method): callable {
+        return function () use ($method) {
+            try {
+                $this->$method();
+            } catch (\Throwable $e) {
+                \ApexOmega\Core\Trace::log('render-fail:' . $method, ['err' => $e->getMessage(), 'at' => basename($e->getFile()) . ':' . $e->getLine()]);
+                if (function_exists('apex_omega_user_can_manage') === false || !apex_omega_user_can_manage()) return;
+                echo '<div class="wrap"><div class="notice notice-error"><p><strong>APEX Ω — خطا در نمایش این صفحه:</strong> '
+                    . esc_html($e->getMessage()) . ' <small>(' . esc_html(basename($e->getFile()) . ':' . $e->getLine()) . ')</small></p>'
+                    . '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=apex-omega-automation')) . '">رفتن به کارت «ردیاب خطا»</a></p></div></div>';
+            }
+        };
+    }
+
+    /** پاک کردن ردپا / روشن کردن حالت بدون AI — از کارت «ردیاب خطا» */
+    public function handle_debug_actions(): void {
+        if (!current_user_can('manage_options')) return;
+        if (!empty($_GET['apex_trace_clear']) && check_admin_referer('apex_trace_clear')) {
+            \ApexOmega\Core\Trace::clear();
+            wp_safe_redirect(admin_url('admin.php?page=apex-omega-automation&apex_done=trace'));
+            exit;
+        }
+        if (!empty($_GET['apex_ai_fast']) && check_admin_referer('apex_ai_fast')) {
+            \ApexOmega\Core\AI_Helper::set_fast_mode(3600);
+            wp_safe_redirect(admin_url('admin.php?page=apex-omega-automation&apex_done=fast'));
+            exit;
+        }
+        // 2.2.36: «حالت سبک» — برای هاست‌های کم‌حافظه / وقتی خطای حافظه داریم
+        if (isset($_GET['apex_light_notice_off']) && check_admin_referer('apex_light_notice_off')) {
+            update_option('apex_omega_light_notice_off', 1, false);
+            wp_safe_redirect(admin_url('admin.php?page=apex-omega-settings'));
+            exit;
+        }
+        if (isset($_GET['apex_light']) && check_admin_referer('apex_light')) {
+            $on = !empty($_GET['apex_light']);
+            update_option('apex_omega_light_mode', $on ? 1 : 0, false);
+            if (!$on) delete_option('apex_omega_heavy_block_until');
+            wp_safe_redirect(admin_url('admin.php?page=apex-omega-settings&apex_done=light_' . ($on ? 'on' : 'off')));
+            exit;
+        }
+        // 2.2.34: دریافت/پاک‌سازی لاگ داخلی افزونه (فایل در wp-content)
+        if (!empty($_GET['apex_log_download']) && check_admin_referer('apex_log_download')) {
+            $content = \ApexOmega\Core\Trace::log_read(2000000);
+            nocache_headers();
+            header('Content-Type: text/plain; charset=utf-8');
+            header('Content-Disposition: attachment; filename="apex-omega-error.log"');
+            echo $content !== '' ? $content : 'لاگ خالی است — از نسخهٔ ۲.۲.۳۴ هنوز خطایی ثبت نشده.';
+            exit;
+        }
+        if (!empty($_GET['apex_log_clear']) && check_admin_referer('apex_log_clear')) {
+            \ApexOmega\Core\Trace::log_clear();
+            wp_safe_redirect(admin_url('admin.php?page=apex-omega-automation&apex_done=log_cleared'));
+            exit;
+        }
+    }
+
+    /**
+     * 2.3.0: اگر قابلیت اختصاصی به هر دلیلی روی نقش ادمین نباشد (مهاجرت، بازیابی بکاپ،
+     * افزونهٔ مدیریت نقش‌ها)، منوها کامل باز نمی‌شدند. حالا هنگام ساخت منو
+     * اطمینان حاصل می‌شود ادمین همیشه این قابلیت را دارد.
+     */
+    private function ensure_capability(): void {
+        if (function_exists('current_user_can') && !current_user_can('manage_options')) return;
+        $role = function_exists('get_role') ? get_role('administrator') : null;
+        if ($role && method_exists($role, 'has_cap') && !$role->has_cap(self::CAP)) {
+            $role->add_cap(self::CAP);
+        }
     }
 
     public function menus(): void {
+        $this->ensure_capability();
         add_menu_page(
             'APEX Ω — آمار پیشرفته',
             'آمار پیشرفته',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega',
-            [$this, 'render_dashboard'],
+            $this->page('render_dashboard'),
             'dashicons-chart-bar',
             58
         );
@@ -31,73 +126,73 @@ class Admin {
             'apex-omega',
             'داشبورد — APEX Ω',
             'داشبورد',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega',
-            [$this, 'render_dashboard']
+            $this->page('render_dashboard')
         );
         add_submenu_page(
             'apex-omega',
             'توزیع هوشمند — APEX Ω',
             'توزیع هوشمند',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-tier',
-            [$this, 'render_tier']
+            $this->page('render_tier')
         );
         add_submenu_page(
             'apex-omega',
             'هنرمندان — APEX Ω',
             'هنرمندان',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-artists',
-            [$this, 'render_artists']
+            $this->page('render_artists')
         );
         add_submenu_page(
             'apex-omega',
             'اتوماسیون — APEX Ω',
             'اتوماسیون',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-automation',
-            [$this, 'render_automation']
+            $this->page('render_automation')
         );
         add_submenu_page(
             'apex-omega',
             'همگام‌سازی وزنی — APEX Ω',
             'همگام‌سازی',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-weight-sync',
-            [$this, 'render_weight_sync']
+            $this->page('render_weight_sync')
         );
         add_submenu_page(
             'apex-omega',
             'آثار منتخب — APEX Ω',
             'آثار منتخب',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-hits',
-            [$this, 'render_hits']
+            $this->page('render_hits')
         );
         add_submenu_page(
             'apex-omega',
             'آنالیتیکس — APEX Ω',
             'آنالیتیکس',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-analytics',
-            [$this, 'render_analytics']
+            $this->page('render_analytics')
         );
         add_submenu_page(
             'apex-omega',
             'ویرایش گروهی — APEX Ω',
             'ویرایش گروهی',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-bulk',
-            [$this, 'render_bulk']
+            $this->page('render_bulk')
         );
         add_submenu_page(
             'apex-omega',
             'تاریخچه — APEX Ω',
             'تاریخچه',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-history',
-            [$this, 'render_history']
+            $this->page('render_history')
         );
         add_submenu_page(
             'apex-omega',
@@ -105,15 +200,15 @@ class Admin {
             'تنظیمات',
             'manage_options',
             'apex-omega-settings',
-            [$this, 'render_settings']
+            $this->page('render_settings')
         );
         add_submenu_page(
             'apex-omega',
             'راهنما — APEX Ω',
             'راهنما',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-help',
-            [$this, 'render_help']
+            $this->page('render_help')
         );
     }
 
@@ -227,6 +322,31 @@ class Admin {
         include APEX_OMEGA_DIR . 'admin/views/bulk.php';
     }
 
+    /**
+     * 2.3.1: صفحهٔ «سبک» برای وقتی سایت با کمبود حافظه دست‌وپنجه نرم می‌کند.
+     * روی این هاست، باز شدن هر صفحهٔ سنگین یعنی چند کوئری اضافه و ریسک همان
+     * «خطای مهم»؛ پس به‌جای رندر نصفه‌کاره، یک کارت روشن با راه‌های خروج نشان می‌دهیم.
+     */
+    private function render_memory_notice(): void {
+        $used = class_exists('\\ApexOmega\\Core\\Trace') ? \ApexOmega\Core\Trace::memory_used_mb() : 0;
+        $lim  = function_exists('apex_omega_memory_limit_mb') ? apex_omega_memory_limit_mb() : -1;
+        $full = esc_url(add_query_arg('apex_full', '1'));
+        echo '<div class="wrap apex-glass-wrap" dir="rtl">';
+        echo '<h1>APEX Ω — حالت محافظت از حافظه</h1>';
+        echo '<div class="apex-alert warning" style="border-right:4px solid #f59e0b">';
+        echo '<p><strong>این صفحه باز نشد، چون سایت همین حالا با کمبود حافظه دست‌وپنجه نرم می‌کند.</strong></p>';
+        echo '<p>مصرف فعلی: <code>' . esc_html((string) round($used)) . 'MB</code>'
+            . ($lim > 0 ? ' از <code>' . esc_html((string) $lim) . 'MB</code>' : '') . '</p>';
+        echo '<p>در ۳۰ دقیقهٔ گذشته حداقل یک <code>Allowed memory size … exhausted</code> ثبت شده است. '
+            . 'باز کردن این صفحه یعنی چند کوئری سنگین دیگر و احتمال همان «خطای مهم».</p>';
+        echo '<p>راه‌ها: <a class="button" href="' . esc_url(admin_url('admin.php?page=apex-omega')) . '">داشبورد (سبک)</a> ';
+        echo '<a class="button" href="' . esc_url(admin_url('admin.php?page=apex-omega-settings')) . '">تنظیمات</a> ';
+        echo '<a class="button button-primary" href="' . $full . '">باز کردن نسخهٔ کامل این صفحه</a></p>';
+        echo '<p><small>اگر تعداد بازدیدها/هیت‌ها را می‌خواهی، همان داشبورد اعداد خلاصه را می‌دهد. '
+            . 'برای رفع ریشه‌ای: سقف حافظهٔ هاست را بالا ببر یا تعداد پلاگین‌های سنگین را کم کن.</small></p>';
+        echo '</div></div>';
+    }
+
     public function render_history(): void {
         global $wpdb;
         $h = Database::table_history();
@@ -260,9 +380,11 @@ class Admin {
             // 2) هوش مصنوعی
             if (isset($_POST['apex_ai_api_key']) || isset($_POST['apex_ai_model'])) {
                 \ApexOmega\Core\AI_Helper::save_settings([
-                    'api_key'  => $_POST['apex_ai_api_key'] ?? '',
+                    // فیلد خالی = کلید قبلی حفظ شود (پاک کردن فقط با تیک صریح)
+                    'api_key'   => (string) ($_POST['apex_ai_api_key'] ?? ''),
+                    'clear_key' => !empty($_POST['apex_ai_key_clear']),
                     'model'    => $_POST['apex_ai_model'] ?? 'gpt-4o-mini',
-                    'endpoint' => $_POST['apex_ai_endpoint'] ?? 'https://api.gapgpt.app/v1/chat/completions',
+                    'endpoint' => $_POST['apex_ai_endpoint'] ?? 'https://api.gapgpt.ir/v1/chat/completions',
                 ]);
             }
 
@@ -334,33 +456,89 @@ class Admin {
     }
 
     public function render_tier(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/tier-distribution.php';
     }
 
     public function render_artists(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/artists-hub.php';
     }
     public function render_automation(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/automation-hub.php';
     }
     public function render_weight_sync(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/weight-sync.php';
     }
     public function render_hits(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/hits-hub.php';
     }
     public function render_analytics(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/analytics.php';
     }
 
     public function render_help(): void {
         include APEX_OMEGA_DIR . 'admin/views/help.php';
+    }
+
+    /**
+     * 2.2.41 — گزارش «کجا خراب است؟» در بالای هر صفحهٔ پیشخوان.
+     * چیزهایی که نشان می‌دهد: فایل‌های بارگذاری‌نشده، خطای بوت، خطای نوتیس،
+     * خطای صفحهٔ جاری، نسخهٔ PHP، و لینک دانلود لاگ‌ها. همه‌چیز فقط برای مدیر.
+     */
+    public function render_diag_notice(): void {
+        if (!function_exists('current_user_can') || !current_user_can('manage_options')) return;
+        // فقط وقتی چیزی برای گفتن هست
+        $load_fail = $GLOBALS['apex_load_failures'] ?? [];
+        $boot = '';
+        $crash = '';
+        if (class_exists('\\ApexOmega\\Core\\Trace')) {
+            $f = WP_CONTENT_DIR . '/apex-omega-boot.log';
+            if (is_readable($f)) {
+                $boot = (string) @file_get_contents($f, false, null, max(0, (int) @filesize($f) - 1500));
+            }
+            $c = WP_CONTENT_DIR . '/apex-omega-crash.log';
+            if (is_readable($c)) {
+                $crash = (string) @file_get_contents($c, false, null, max(0, (int) @filesize($c) - 1200));
+            }
+        }
+        $boot_fail = ($boot !== '' && (strpos($boot, 'FAIL') !== false || strpos($boot, 'MISSING') !== false));
+        if (empty($load_fail) && !$boot_fail && $crash === '') return;
+
+        echo '<div class="notice notice-error" style="border-left-color:#dc2626">';
+        echo '<p><strong>APEX Ω — گزارش عیب‌یابی</strong> <small>PHP ' . esc_html(PHP_VERSION) . '</small></p>';
+        if (!empty($load_fail)) {
+            echo '<p>فایل‌های بارگذاری‌نشده: <code>' . esc_html(implode(' | ', (array) $load_fail)) . '</code></p>';
+        }
+        if ($boot_fail) {
+            echo '<p>مرحلهٔ بوت: <code style="white-space:pre-wrap;display:block;max-height:120px;overflow:auto">' . esc_html(trim($boot)) . '</code></p>';
+        }
+        if ($crash !== '') {
+            echo '<p>آخرین خطای مرگبار (crash.log): <code style="white-space:pre-wrap;display:block;max-height:120px;overflow:auto">' . esc_html(trim($crash)) . '</code></p>';
+        }
+        echo '<p><a class="button button-small" href="' . esc_url(admin_url('admin.php?page=apex-omega-automation')) . '">پاک‌سازی/بررسی</a></p>';
+        echo '</div>';
+    }
+
+    /**
+     * 2.2.41 — اگر صفحهٔ افزونه وسط رندر بمیرد، به‌جای «خطای مهم» پیام روشن بده.
+     * چند کار سبک انجام می‌دهد: کش کردن آخرین خطای نمایش، و ثبت مسیر صفحه.
+     */
+    public function guard_current_screen($screen = null): void {
+        if (!class_exists('\\ApexOmega\\Core\\Trace')) return;
+        $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';
+        if ($page === '' || strpos($page, 'apex-omega') !== 0) return;
+        \ApexOmega\Core\Trace::file_append_raw(sprintf("[%s] SCREEN %s | php %s | mem %sMB\n", gmdate('Y-m-d H:i:s'), $page, PHP_VERSION, \ApexOmega\Core\Trace::memory_used_mb()));
     }
 }
 
