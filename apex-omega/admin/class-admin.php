@@ -11,6 +11,14 @@ use ApexOmega\Core\Scheduler;
 use ApexOmega\Core\Validator;
 
 class Admin {
+    /**
+     * 2.3.0: تمام صفحه‌های افزونه با همین قابلیت باز می‌شوند و
+     * apex_omega_user_can_manage() هم همان را (به‌همراه manage_options) قبول دارد.
+     * قبلاً اگر قابلیت روی نقش ادمین ثبت نشده بود، منوها با «شما دسترسی لازم برای
+     * مشاهدهٔ این صفحه را ندارید» مواجه می‌شدند، در حالی که صفحه‌های REST باز بودند.
+     */
+    const CAP = 'apex_manage_statistics';
+
     public function __construct() {
         add_action('admin_menu', [$this, 'menus']);
         add_action('admin_enqueue_scripts', [$this, 'assets']);
@@ -90,11 +98,25 @@ class Admin {
         }
     }
 
+    /**
+     * 2.3.0: اگر قابلیت اختصاصی به هر دلیلی روی نقش ادمین نباشد (مهاجرت، بازیابی بکاپ،
+     * افزونهٔ مدیریت نقش‌ها)، منوها کامل باز نمی‌شدند. حالا هنگام ساخت منو
+     * اطمینان حاصل می‌شود ادمین همیشه این قابلیت را دارد.
+     */
+    private function ensure_capability(): void {
+        if (function_exists('current_user_can') && !current_user_can('manage_options')) return;
+        $role = function_exists('get_role') ? get_role('administrator') : null;
+        if ($role && method_exists($role, 'has_cap') && !$role->has_cap(self::CAP)) {
+            $role->add_cap(self::CAP);
+        }
+    }
+
     public function menus(): void {
+        $this->ensure_capability();
         add_menu_page(
             'APEX Ω — آمار پیشرفته',
             'آمار پیشرفته',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega',
             $this->page('render_dashboard'),
             'dashicons-chart-bar',
@@ -104,7 +126,7 @@ class Admin {
             'apex-omega',
             'داشبورد — APEX Ω',
             'داشبورد',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega',
             $this->page('render_dashboard')
         );
@@ -112,7 +134,7 @@ class Admin {
             'apex-omega',
             'توزیع هوشمند — APEX Ω',
             'توزیع هوشمند',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-tier',
             $this->page('render_tier')
         );
@@ -120,7 +142,7 @@ class Admin {
             'apex-omega',
             'هنرمندان — APEX Ω',
             'هنرمندان',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-artists',
             $this->page('render_artists')
         );
@@ -128,7 +150,7 @@ class Admin {
             'apex-omega',
             'اتوماسیون — APEX Ω',
             'اتوماسیون',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-automation',
             $this->page('render_automation')
         );
@@ -136,7 +158,7 @@ class Admin {
             'apex-omega',
             'همگام‌سازی وزنی — APEX Ω',
             'همگام‌سازی',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-weight-sync',
             $this->page('render_weight_sync')
         );
@@ -144,7 +166,7 @@ class Admin {
             'apex-omega',
             'آثار منتخب — APEX Ω',
             'آثار منتخب',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-hits',
             $this->page('render_hits')
         );
@@ -152,7 +174,7 @@ class Admin {
             'apex-omega',
             'آنالیتیکس — APEX Ω',
             'آنالیتیکس',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-analytics',
             $this->page('render_analytics')
         );
@@ -160,7 +182,7 @@ class Admin {
             'apex-omega',
             'ویرایش گروهی — APEX Ω',
             'ویرایش گروهی',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-bulk',
             $this->page('render_bulk')
         );
@@ -168,7 +190,7 @@ class Admin {
             'apex-omega',
             'تاریخچه — APEX Ω',
             'تاریخچه',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-history',
             $this->page('render_history')
         );
@@ -184,7 +206,7 @@ class Admin {
             'apex-omega',
             'راهنما — APEX Ω',
             'راهنما',
-            'apex_manage_statistics',
+            self::CAP,
             'apex-omega-help',
             $this->page('render_help')
         );

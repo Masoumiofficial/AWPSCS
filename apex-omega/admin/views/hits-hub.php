@@ -95,7 +95,7 @@ $comment_total_site = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comment
       <span id="apex-premium-result" class="apex-pill" style="display:none"></span>
     </div>
     <div id="apex-premium-detail" style="margin-top:10px;display:none;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:10px;font-size:13px"></div>
-    <div class="apex-help" style="margin-top:8px">اگر آهنگی قبلا پرمیوم بود، رد می‌شود (محافظ کاهش جلوی پایین آمدن را می‌گیرد — فقط <?php echo esc_html($auto_count ? round($auto_count/$total_site*100,1):0); ?>٪ کل سایت). تاریخچه و Snapshot برای Undo ثبت می‌شود.</div>
+    <div class="apex-help" style="margin-top:8px">اگر آهنگی قبلا پرمیوم بود، رد می‌شود (محافظ کاهش جلوی پایین آمدن را می‌گیرد — فقط <?php echo esc_html($auto_count && $total_site ? round($auto_count/max(1,$total_site)*100,1):0); ?>٪ کل سایت). تاریخچه و Snapshot برای Undo ثبت می‌شود.</div>
   </div>
 
   <div class="apex-glass-card" style="border-top:3px solid #06b6d4;background:linear-gradient(135deg,#f0fdfa 0%,#ecfdf5 100%)">

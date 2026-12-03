@@ -76,7 +76,7 @@ class ArtistManager {
     /**
      * لیست آرتیست‌ها با تعداد آهنگ
      */
-    public static function get_all_artists(string $taxonomy = null, int $limit = 300): array {
+    public static function get_all_artists(?string $taxonomy = null, int $limit = 300): array {
         if (!$taxonomy) $taxonomy = self::detect_artist_taxonomy();
         if (!$taxonomy) return [];
 
