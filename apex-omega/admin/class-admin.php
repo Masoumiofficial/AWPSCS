@@ -27,6 +27,7 @@ class Admin {
         add_action('admin_init', [$this, 'handle_debug_actions']);
         // 2.2.41: کارت عیب‌یابی مستقل — حتی اگر منوی افزونه خراب باشد، این کارت می‌آید
         add_action('admin_notices', [$this, 'render_diag_notice'], 1);
+        add_action('admin_notices', [$this, 'render_diag_key_notice'], 2);
         add_action('current_screen', [$this, 'guard_current_screen'], 1);
         // ثبت نام صفحه پیش از رندر — اگر رندر با Fatal بمیرد، همین خط مدرک است
         add_action('in_admin_header', function () {
@@ -54,6 +55,31 @@ class Admin {
                     . '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=apex-omega-automation')) . '">رفتن به کارت «ردیاب خطا»</a></p></div></div>';
             }
         };
+    }
+
+    /**
+     * 2.3.3 — «کلید تشخیص» قابل خواندن.
+     *
+     * مشکل واقعی: کاربر نمی‌داند SECURE_AUTH_KEY سایتش چیست (در wp-config.php
+     * تصادفی تولید می‌شود). برای همین ?apex_diag همیشه «wrong key» می‌داد و ما
+     * هیچ‌وقت نمی‌فهمیدیم کدام گزینه/جدول ۲۲۴ مگابایت را می‌خورد.
+     * این تابع یک نوتیس در پیشخوان نشان می‌دهد با لینک آمادهٔ تشخیص.
+     */
+    public function render_diag_key_notice(): void {
+        if (!current_user_can('manage_options')) return;
+        if (get_option('apex_omega_diag_notice_off')) return;
+        $key = (string) get_option('apex_omega_diag_key', '');
+        if ($key === '') {
+            // کلید ثابت و تصادفی — فقط برای همین سایت
+            $key = substr(hash('sha256', (defined('AUTH_SALT') ? AUTH_SALT : 'apex') . home_url('/') . wp_generate_password(24, false)), 0, 24);
+            update_option('apex_omega_diag_key', $key, false);
+        }
+        $url = home_url('/?apex_diag=' . $key);
+        echo '<div class="notice notice-info"><p><strong>APEX Ω — لینک تشخیص:</strong> ';
+        echo '<a href="' . esc_url($url) . '" target="_blank" rel="noopener">' . esc_html($url) . '</a>';
+        echo '<br><small>' . esc_html('این لینک وضعیت حافظه، لاگ‌ها و «کدام گزینه/جدول بزرگ است» را نشان می‌دهد. فقط برای مدیر سایت است.') . '</small>';
+        echo '<br><small>' . esc_html('خاموش کردن اضطراری افزونه (۲۴ ساعت): ') . '<code>' . esc_html(admin_url('?apex_panic=1&apex_panic_key=' . $key)) . '</code></small>';
+        echo '</p></div>';
     }
 
     /** پاک کردن ردپا / روشن کردن حالت بدون AI — از کارت «ردیاب خطا» */
