@@ -584,6 +584,22 @@ class Scheduler {
             update_option('apex_omega_light_tick_ts', time(), false);
         }
         self::mark_run();
+        // 2.3.0: FATAL واقعی روی این سایت — «Allowed memory size of 536870912 bytes
+        // exhausted … helpers.php:75» با page=cron، زمانی که سایت با ۳۶۰MB مصرف وارد
+        // تیک می‌شد و هر کوئری ۲۸MB دیگر می‌خواست. هیچ‌کدام از موتورها هم قبل از شروع
+        // حافظه را نگاه نمی‌کردند. اینجا «نفس کشیدن» اضافه شد: اگر حافظه بالای آستانهٔ
+        // داغ است، این تیک کاری نمی‌کند و ۵ دقیقه بعد دوباره تلاش می‌شود.
+        if (class_exists('\\ApexOmega\\Core\\Trace')) {
+            \ApexOmega\Core\Trace::raise_memory(512);
+            if (\ApexOmega\Core\Trace::memory_hot()) {
+                \ApexOmega\Core\Trace::log('tick:skip-hot', [
+                    'mem' => \ApexOmega\Core\Trace::memory_used_mb(),
+                    'limit' => round(\ApexOmega\Core\Trace::memory_limit_bytes() / 1048576),
+                ]);
+                Database::release_lock('apex_omega_tick');
+                return;
+            }
+        }
         $table = Database::table_schedules();
         $now_gmt = current_time('mysql', true);
 
@@ -599,39 +615,58 @@ class Scheduler {
                     self::execute_schedule($schedule);
                 }
             }
-            // نگهبان خودکار پست‌های تازه — هر 5 دقیقه چک کند (درخواست کاربر: پست‌های <10K)
-            if (class_exists('\\ApexOmega\\Core\\AutoWatch')) {
-                try { \ApexOmega\Core\AutoWatch::tick(); } catch (\Throwable $e) { error_log('[APEX Ω] AutoWatch tick error: '.$e->getMessage()); }
-            }
-            // رشد مداوم Evergreen (برای تمام پست‌ها، روزانه و مداوم)
-            if (class_exists('\\ApexOmega\\Core\\Evergreen')) {
-                try { \ApexOmega\Core\Evergreen::tick(); } catch (\Throwable $e) { error_log('[APEX Ω] Evergreen tick error: '.$e->getMessage()); }
-            }
-            // 💬 نگهبان کامنت حالا هر ۶ ساعت جدا اجرا می‌شود (apex_omega_commentor_tick) — اما fallback ایمنی هر ۵ دقیقه اگر گیت ۶ساعته جا ماند
-            if (!$light && class_exists('\\ApexOmega\\Core\\CommentGuardian') && \ApexOmega\Core\CommentGuardian::is_enabled()) {
-                try {
-                    $last_ts = (int) get_option('apex_omega_commentor_last_tick_ts', 0);
-                    if (!$last_ts || (time() - $last_ts >= 21600)) {
-                        \ApexOmega\Core\CommentGuardian::tick();
-                    }
-                } catch (\Throwable $e) { error_log('[APEX Ω] Commentor fallback tick error: '.$e->getMessage()); }
-            }
-            // 💬 ادامهٔ دستهٔ کامنت نیمه‌کاره (اگر اجرای دستی به دلیل بودجهٔ زمانی نصفه ماند)
-            if (!$light && class_exists('\\ApexOmega\\Core\\CommentGuardian')) {
-                try { \ApexOmega\Core\CommentGuardian::continue_pending(); } catch (\Throwable $e) { error_log('[APEX Ω] pending comments: ' . $e->getMessage()); }
-            }
-            // 2.0-alpha: پردازش صف هوشمند (queue worker) — 5 job هر تیک با اولویت
-            if ($light) {
-                // حالت سبک: صف دست‌نخورده می‌ماند تا هاست نفس بکشد
-            } elseif (class_exists('\\ApexOmega\\Core\\QueueWorker')) {
-                try { \ApexOmega\Core\QueueWorker::tick(5); } catch (\Throwable $e) { error_log('[APEX Ω] Queue tick error: '.$e->getMessage()); }
-            } else {
-                // fallback سبک: اگر QueueWorker هنوز لود نشده (برای سازگاری)
-                try { self::process_queue_fallback(5); } catch (\Throwable $e) {}
-            }
+            // 2.3.0: بین موتورها هم حافظه بررسی می‌شود — اگر موتور اول حافظه را پر کرد،
+            // موتورهای بعدی شروع نمی‌شوند تا تیک بعدی (به‌جای Fatal وسط کار).
+            // توجه: return داخل try است و finally قفل را آزاد می‌کند.
+            if (!self::memory_hot_now()) {
+                // نگهبان خودکار پست‌های تازه — هر 5 دقیقه چک کند (درخواست کاربر: پست‌های <10K)
+                if (class_exists('\\ApexOmega\\Core\\AutoWatch')) {
+                    try { \ApexOmega\Core\AutoWatch::tick(); } catch (\Throwable $e) { error_log('[APEX Ω] AutoWatch tick error: '.$e->getMessage()); }
+                }
+                // رشد مداوم Evergreen (برای تمام پست‌ها، روزانه و مداوم)
+                if (class_exists('\\ApexOmega\\Core\\Evergreen')) {
+                    try { \ApexOmega\Core\Evergreen::tick(); } catch (\Throwable $e) { error_log('[APEX Ω] Evergreen tick error: '.$e->getMessage()); }
+                }
+                // 💬 نگهبان کامنت حالا هر ۶ ساعت جدا اجرا می‌شود (apex_omega_commentor_tick) — اما fallback ایمنی هر ۵ دقیقه اگر گیت ۶ساعته جا ماند
+                if (!$light && class_exists('\\ApexOmega\\Core\\CommentGuardian') && \ApexOmega\Core\CommentGuardian::is_enabled()) {
+                    try {
+                        $last_ts = (int) get_option('apex_omega_commentor_last_tick_ts', 0);
+                        if (!$last_ts || (time() - $last_ts >= 21600)) {
+                            \ApexOmega\Core\CommentGuardian::tick();
+                        }
+                    } catch (\Throwable $e) { error_log('[APEX Ω] Commentor fallback tick error: '.$e->getMessage()); }
+                }
+                // 💬 ادامهٔ دستهٔ کامنت نیمه‌کاره (اگر اجرای دستی به دلیل بودجهٔ زمانی نصفه ماند)
+                if (!$light && class_exists('\\ApexOmega\\Core\\CommentGuardian')) {
+                    try { \ApexOmega\Core\CommentGuardian::continue_pending(); } catch (\Throwable $e) { error_log('[APEX Ω] pending comments: ' . $e->getMessage()); }
+                }
+                // 2.0-alpha: پردازش صف هوشمند (queue worker) — 5 job هر تیک با اولویت
+                if ($light) {
+                    // حالت سبک: صف دست‌نخورده می‌ماند تا هاست نفس بکشد
+                } elseif (class_exists('\\ApexOmega\\Core\\QueueWorker')) {
+                    try { \ApexOmega\Core\QueueWorker::tick(5); } catch (\Throwable $e) { error_log('[APEX Ω] Queue tick error: '.$e->getMessage()); }
+                } else {
+                    // fallback سبک: اگر QueueWorker هنوز لود نشده (برای سازگاری)
+                    try { self::process_queue_fallback(5); } catch (\Throwable $e) {}
+                }
+            } // end memory gate
         } finally {
             Database::release_lock('apex_omega_tick');
         }
+    }
+
+    /** 2.3.0: بررسی ارزان حافظه بین مراحل تیک (اگر کلاس Trace نبود، حد ۹۰٪ سقف). */
+    private static function memory_hot_now(): bool {
+        if (class_exists('\\ApexOmega\\Core\\Trace')) return \ApexOmega\Core\Trace::memory_hot();
+        $limit = trim((string) ini_get('memory_limit'));
+        if ($limit === '' || $limit === '-1') return false;
+        $num = (float) $limit;
+        switch (strtolower(substr($limit, -1))) {
+            case 'g': $num *= 1024; // no break
+            case 'm': $num *= 1024; // no break
+            case 'k': $num *= 1024;
+        }
+        return memory_get_usage(true) >= ($num * 0.9);
     }
 
     /**
