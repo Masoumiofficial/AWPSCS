@@ -1,2 +1,63 @@
-[2026-12-01 13:07:08] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=front | user=4 | mem=82MB
-[2026-12-01 13:07:12] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=front | user=4 | mem=82MB
+[2026-12-03 21:08:17] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=ajax | user=4 | mem=80MB
+--- fatal: request=/wp-admin/admin-ajax.php | queries=105 | max_len=482B | mem=80MB | peak=584MB ---
+BIGGEST: SELECT option_name, option_value FROM wp_options WHERE option_name IN ('woocommerce_feature_cart_checkout_blocks_enabled','woocommerce_feature_marketplace_enabled','woocommerce_feature_variation_gallery_enabled','woocommerce_feature_wc_visual_attribute_enabled','woocommerce_feature_point_of_sale_enabled','woocommerce_feature_point_of_sale_staff_enabled','woocommerce_feature_fulfillments_enabled',' …(+82B)
+Q1: UPDATE `wp_options` SET `option_value` = '1', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_mode'
+Q2: SELECT option_value FROM wp_options WHERE option_name = 'apex_omega_light_auto_on' LIMIT 1
+Q3: UPDATE `wp_options` SET `option_value` = 'a:2:{s:2:\"at\";i:1796332097;s:3:\"why\";s:84:\"Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes)\";}', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_auto_on'
+Q4: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_dir_3.17.17'
+Q5: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_directory_url'
+Q6: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artists_index'
+[2026-12-03 21:09:44] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=front | user=4 | mem=82MB
+--- fatal: request=/wp-admin/plugins.php | queries=159 | max_len=482B | mem=82MB | peak=586MB ---
+BIGGEST: SELECT option_name, option_value FROM wp_options WHERE option_name IN ('woocommerce_feature_cart_checkout_blocks_enabled','woocommerce_feature_marketplace_enabled','woocommerce_feature_variation_gallery_enabled','woocommerce_feature_wc_visual_attribute_enabled','woocommerce_feature_point_of_sale_enabled','woocommerce_feature_point_of_sale_staff_enabled','woocommerce_feature_fulfillments_enabled',' …(+82B)
+Q1: UPDATE `wp_options` SET `option_value` = '1', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_mode'
+Q2: SELECT option_value FROM wp_options WHERE option_name = 'apex_omega_light_auto_on' LIMIT 1
+Q3: UPDATE `wp_options` SET `option_value` = 'a:2:{s:2:\"at\";i:1796332184;s:3:\"why\";s:84:\"Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes)\";}', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_auto_on'
+Q4: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_dir_3.17.17'
+Q5: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_directory_url'
+Q6: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artists_index'
+[2026-12-03 21:10:32] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=front | user=4 | mem=82MB
+--- fatal: request=/wp-admin/plugins.php | queries=138 | max_len=482B | mem=82MB | peak=586MB ---
+BIGGEST: SELECT option_name, option_value FROM wp_options WHERE option_name IN ('woocommerce_feature_cart_checkout_blocks_enabled','woocommerce_feature_marketplace_enabled','woocommerce_feature_variation_gallery_enabled','woocommerce_feature_wc_visual_attribute_enabled','woocommerce_feature_point_of_sale_enabled','woocommerce_feature_point_of_sale_staff_enabled','woocommerce_feature_fulfillments_enabled',' …(+82B)
+Q1: UPDATE `wp_options` SET `option_value` = '1', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_mode'
+Q2: SELECT option_value FROM wp_options WHERE option_name = 'apex_omega_light_auto_on' LIMIT 1
+Q3: UPDATE `wp_options` SET `option_value` = 'a:2:{s:2:\"at\";i:1796332232;s:3:\"why\";s:84:\"Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes)\";}', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_auto_on'
+Q4: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_dir_3.17.17'
+Q5: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_directory_url'
+Q6: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artists_index'
+[2026-12-03 21:10:41] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=front | user=4 | mem=82MB
+--- fatal: request=/wp-admin/update.php?action=upload-plugin | queries=139 | max_len=482B | mem=82MB | peak=586MB ---
+BIGGEST: SELECT option_name, option_value FROM wp_options WHERE option_name IN ('woocommerce_feature_cart_checkout_blocks_enabled','woocommerce_feature_marketplace_enabled','woocommerce_feature_variation_gallery_enabled','woocommerce_feature_wc_visual_attribute_enabled','woocommerce_feature_point_of_sale_enabled','woocommerce_feature_point_of_sale_staff_enabled','woocommerce_feature_fulfillments_enabled',' …(+82B)
+Q1: UPDATE `wp_options` SET `option_value` = '1', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_mode'
+Q2: SELECT option_value FROM wp_options WHERE option_name = 'apex_omega_light_auto_on' LIMIT 1
+Q3: UPDATE `wp_options` SET `option_value` = 'a:2:{s:2:\"at\";i:1796332241;s:3:\"why\";s:84:\"Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes)\";}', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_auto_on'
+Q4: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_dir_3.17.17'
+Q5: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_directory_url'
+Q6: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artists_index'
+[2026-12-03 21:10:42] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=front | user=4 | mem=82MB
+--- fatal: request=/wp-admin/plugin-install.php | queries=138 | max_len=482B | mem=82MB | peak=586MB ---
+BIGGEST: SELECT option_name, option_value FROM wp_options WHERE option_name IN ('woocommerce_feature_cart_checkout_blocks_enabled','woocommerce_feature_marketplace_enabled','woocommerce_feature_variation_gallery_enabled','woocommerce_feature_wc_visual_attribute_enabled','woocommerce_feature_point_of_sale_enabled','woocommerce_feature_point_of_sale_staff_enabled','woocommerce_feature_fulfillments_enabled',' …(+82B)
+Q1: UPDATE `wp_options` SET `option_value` = '1', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_mode'
+Q2: SELECT option_value FROM wp_options WHERE option_name = 'apex_omega_light_auto_on' LIMIT 1
+Q3: UPDATE `wp_options` SET `option_value` = 'a:2:{s:2:\"at\";i:1796332242;s:3:\"why\";s:84:\"Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes)\";}', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_auto_on'
+Q4: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_dir_3.17.17'
+Q5: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_directory_url'
+Q6: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artists_index'
+[2026-12-03 21:16:24] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=front | user=4 | mem=82MB
+--- fatal: request=/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s= | queries=139 | max_len=482B | mem=82MB | peak=586MB ---
+BIGGEST: SELECT option_name, option_value FROM wp_options WHERE option_name IN ('woocommerce_feature_cart_checkout_blocks_enabled','woocommerce_feature_marketplace_enabled','woocommerce_feature_variation_gallery_enabled','woocommerce_feature_wc_visual_attribute_enabled','woocommerce_feature_point_of_sale_enabled','woocommerce_feature_point_of_sale_staff_enabled','woocommerce_feature_fulfillments_enabled',' …(+82B)
+Q1: UPDATE `wp_options` SET `option_value` = '1', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_mode'
+Q2: SELECT option_value FROM wp_options WHERE option_name = 'apex_omega_light_auto_on' LIMIT 1
+Q3: UPDATE `wp_options` SET `option_value` = 'a:2:{s:2:\"at\";i:1796332584;s:3:\"why\";s:84:\"Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes)\";}', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_auto_on'
+Q4: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_dir_3.17.17'
+Q5: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_directory_url'
+Q6: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artists_index'
+[2026-12-03 21:16:31] E1: [FATAL] Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes) in /home/etehadya/domains/ahangban.ir/public_html/wp-includes/class-wpdb.php:1277 | page=front | user=4 | mem=82MB
+--- fatal: request=/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s= | queries=139 | max_len=482B | mem=82MB | peak=586MB ---
+BIGGEST: SELECT option_name, option_value FROM wp_options WHERE option_name IN ('woocommerce_feature_cart_checkout_blocks_enabled','woocommerce_feature_marketplace_enabled','woocommerce_feature_variation_gallery_enabled','woocommerce_feature_wc_visual_attribute_enabled','woocommerce_feature_point_of_sale_enabled','woocommerce_feature_point_of_sale_staff_enabled','woocommerce_feature_fulfillments_enabled',' …(+82B)
+Q1: UPDATE `wp_options` SET `option_value` = '1', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_mode'
+Q2: SELECT option_value FROM wp_options WHERE option_name = 'apex_omega_light_auto_on' LIMIT 1
+Q3: UPDATE `wp_options` SET `option_value` = 'a:2:{s:2:\"at\";i:1796332591;s:3:\"why\";s:84:\"Allowed memory size of 536870912 bytes exhausted (tried to allocate 234885120 bytes)\";}', `autoload` = 'off' WHERE `option_name` = 'apex_omega_light_auto_on'
+Q4: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_dir_3.17.17'
+Q5: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artist_directory_url'
+Q6: SELECT autoload FROM wp_options WHERE option_name = '_transient_tara_artists_index'
