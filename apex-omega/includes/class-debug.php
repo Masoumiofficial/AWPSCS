@@ -26,6 +26,16 @@ class Trace {
      */
     public static function log(string $step, $ctx = null): void {
         if (!self::on()) return;
+        // 2.3.1: لاگ ردپا دیگر برای هر خط دو UPDATE روی wp_options نمی‌زند.
+        // روی این سایت هر تیک ۱۶ خط می‌نوشت (۳۲ کوئری اضافه در هر ریکوئست، آن هم
+        // وقتی سایت خودش از کمبود حافظه می‌مرد). حالا فقط در حافظه جمع می‌شود و
+        // یک‌بار در پایان ریکوئست نوشته می‌شود؛ اگر همان لحظه Fatal شد، shutdown
+        // هندلر Trace این بافر را هم می‌نویسد (برای همین مقصدِ «آخرین وضعیت» حفظ شد).
+        self::log_buffered($step, $ctx);
+    }
+
+    /** 2.3.1: خط ردپا را در بافر نگه دار (بدون کوئری). */
+    private static function log_buffered(string $step, $ctx = null): void {
         $line = gmdate('H:i:s') . ' ' . $step;
         if ($ctx !== null) {
             if (is_array($ctx) || is_object($ctx)) {
@@ -38,17 +48,36 @@ class Trace {
                 $line .= ' ' . (string) $ctx;
             }
         }
-        $buf = (string) get_option(self::OPTION, '');
-        $buf .= ($buf !== '' ? "\n" : '') . $line;
-        if (strlen($buf) > self::MAXLEN) $buf = substr($buf, -self::MAXLEN);
-        update_option(self::OPTION, $buf, false);
-        // یک نسخهٔ پایدار که با «شروع تازه» پاک نمی‌شود (آخرین وضعیت قبل از مرگ)
-        update_option(self::OPTION . '_last', ['at' => time(), 'line' => $line, 'tail' => substr($buf, -600)], false);
+        if (!isset($GLOBALS['apex_trace_buf']) || !is_array($GLOBALS['apex_trace_buf'])) {
+            $GLOBALS['apex_trace_buf'] = [];
+            // این ریکوئست هنوز چیزی از دیتابیس نخوانده — فقط اگر قبلاً بافری هست.
+            register_shutdown_function([__CLASS__, 'flush_log']);
+        }
+        $GLOBALS['apex_trace_buf'][] = $line;
+        if (count($GLOBALS['apex_trace_buf']) > 60) $GLOBALS['apex_trace_buf'] = array_slice($GLOBALS['apex_trace_buf'], -60);
+    }
+
+    /** 2.3.1: نوشتن بافر ردپا — یک‌بار در پایان ریکوئست، نه صد بار. */
+    public static function flush_log(): void {
+        $pending = $GLOBALS['apex_trace_buf'] ?? [];
+        if (!is_array($pending) || !$pending) return;
+        $GLOBALS['apex_trace_buf'] = [];
+        try {
+            $buf = (string) get_option(self::OPTION, '');
+            $buf .= ($buf !== '' ? "\n" : '') . implode("\n", $pending);
+            if (strlen($buf) > self::MAXLEN) $buf = substr($buf, -self::MAXLEN);
+            update_option(self::OPTION, $buf, false);
+            $last = end($pending);
+            update_option(self::OPTION . '_last', ['at' => time(), 'line' => (string) $last, 'tail' => substr($buf, -600)], false);
+        } catch (\Throwable $e) {
+            // لاگ کردن نباید هرگز خودش خطا بدهد
+        }
     }
 
     /** شروع یک اجرا: بافر را خالی کن و هدر بگذار. */
     public static function begin(string $scope): void {
         if (!self::on()) return;
+        self::flush_log();
         update_option(self::OPTION, gmdate('H:i:s') . ' ▶ ' . $scope . ' | php ' . PHP_VERSION . ' mem ' . size_format(memory_get_usage(true)) . ' lim ' . ini_get('memory_limit'), false);
     }
 
@@ -97,6 +126,25 @@ class Trace {
         $limit = self::memory_limit_bytes();
         if ($limit <= 0) return -1;
         return max(0, $limit - memory_get_usage(true));
+    }
+
+    /**
+     * 2.3.1: «چقدر می‌شود سقف را بالا برد؟» — بدون صدا زدن ini_set.
+     * اگر میزبان اجازه دهد، raise_memory بعداً اعمال می‌کند؛ ولی برای تصمیم‌گیری
+     * («این صفحهٔ سنگین را اصلاً باز کنم یا نه؟») همین محاسبه کافی است.
+     */
+    public static function memory_ceiling_bytes(int $target_mb = 512): int {
+        $cur = self::memory_limit_bytes();
+        $target = $target_mb * 1048576;
+        if ($cur <= 0) return 0;            // نامحدود
+        return max($cur, $target);
+    }
+
+    /** 2.3.1: آیا «حافظهٔ در دسترس» (با احتساب سقف قابل‌بالا بردن) برای این کار کافی است؟ */
+    public static function memory_headroom_mb(int $target_mb = 512): float {
+        $ceiling = self::memory_ceiling_bytes($target_mb);
+        if ($ceiling <= 0) return -1;       // نامحدود
+        return max(0, ($ceiling - memory_get_usage(true)) / 1048576);
     }
 
     public static function memory_limit_bytes(): int {

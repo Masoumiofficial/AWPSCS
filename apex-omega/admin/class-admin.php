@@ -322,6 +322,31 @@ class Admin {
         include APEX_OMEGA_DIR . 'admin/views/bulk.php';
     }
 
+    /**
+     * 2.3.1: صفحهٔ «سبک» برای وقتی سایت با کمبود حافظه دست‌وپنجه نرم می‌کند.
+     * روی این هاست، باز شدن هر صفحهٔ سنگین یعنی چند کوئری اضافه و ریسک همان
+     * «خطای مهم»؛ پس به‌جای رندر نصفه‌کاره، یک کارت روشن با راه‌های خروج نشان می‌دهیم.
+     */
+    private function render_memory_notice(): void {
+        $used = class_exists('\\ApexOmega\\Core\\Trace') ? \ApexOmega\Core\Trace::memory_used_mb() : 0;
+        $lim  = function_exists('apex_omega_memory_limit_mb') ? apex_omega_memory_limit_mb() : -1;
+        $full = esc_url(add_query_arg('apex_full', '1'));
+        echo '<div class="wrap apex-glass-wrap" dir="rtl">';
+        echo '<h1>APEX Ω — حالت محافظت از حافظه</h1>';
+        echo '<div class="apex-alert warning" style="border-right:4px solid #f59e0b">';
+        echo '<p><strong>این صفحه باز نشد، چون سایت همین حالا با کمبود حافظه دست‌وپنجه نرم می‌کند.</strong></p>';
+        echo '<p>مصرف فعلی: <code>' . esc_html((string) round($used)) . 'MB</code>'
+            . ($lim > 0 ? ' از <code>' . esc_html((string) $lim) . 'MB</code>' : '') . '</p>';
+        echo '<p>در ۳۰ دقیقهٔ گذشته حداقل یک <code>Allowed memory size … exhausted</code> ثبت شده است. '
+            . 'باز کردن این صفحه یعنی چند کوئری سنگین دیگر و احتمال همان «خطای مهم».</p>';
+        echo '<p>راه‌ها: <a class="button" href="' . esc_url(admin_url('admin.php?page=apex-omega')) . '">داشبورد (سبک)</a> ';
+        echo '<a class="button" href="' . esc_url(admin_url('admin.php?page=apex-omega-settings')) . '">تنظیمات</a> ';
+        echo '<a class="button button-primary" href="' . $full . '">باز کردن نسخهٔ کامل این صفحه</a></p>';
+        echo '<p><small>اگر تعداد بازدیدها/هیت‌ها را می‌خواهی، همان داشبورد اعداد خلاصه را می‌دهد. '
+            . 'برای رفع ریشه‌ای: سقف حافظهٔ هاست را بالا ببر یا تعداد پلاگین‌های سنگین را کم کن.</small></p>';
+        echo '</div></div>';
+    }
+
     public function render_history(): void {
         global $wpdb;
         $h = Database::table_history();
@@ -431,27 +456,33 @@ class Admin {
     }
 
     public function render_tier(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/tier-distribution.php';
     }
 
     public function render_artists(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/artists-hub.php';
     }
     public function render_automation(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/automation-hub.php';
     }
     public function render_weight_sync(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/weight-sync.php';
     }
     public function render_hits(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/hits-hub.php';
     }
     public function render_analytics(): void {
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) { $this->render_memory_notice(); return; }
         global $wpdb;
         include APEX_OMEGA_DIR . 'admin/views/analytics.php';
     }

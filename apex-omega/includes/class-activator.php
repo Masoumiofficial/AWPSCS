@@ -5,21 +5,40 @@ if (!defined('ABSPATH')) exit;
 
 class Activator {
     public static function activate(): void {
-        if (version_compare(PHP_VERSION, APEX_OMEGA_MIN_PHP, '<')) {
-            wp_die(esc_html__('APEX Ω نیاز به PHP 7.4 یا بالاتر دارد.', 'apex-omega'));
+        /**
+         * 2.3.1 — فعال‌سازی «هیچ‌وقت نباید بمیرد».
+         *
+         * لاگ واقعی: هنگام زدن «فعال» در plugins.php، سایت با ۸۲MB مصرف و سابقهٔ
+         * Fatal حافظه، همان‌جا با «یک خطای مهم در این وب‌سایت» می‌مرد؛ چون تمام
+         * کارهای این تابع (ساختن ۷ جدول با dbDelta، ثبت کرون، گزینه‌ها) در یک
+         * ریکوئست انجام می‌شد. حالا هر مرحله جدا و در try/catch است، و اگر
+         * مراحلی انجام نشوند فقط «کارهای باقی‌مانده» ثبت می‌شوند تا در ریکوئست
+         * بعدی (که همیشه سبک‌تر است) کامل شوند.
+         */
+        $pending = [];
+        try {
+            if (version_compare(PHP_VERSION, APEX_OMEGA_MIN_PHP, '<')) {
+                wp_die(esc_html__('APEX Ω نیاز به PHP 7.4 یا بالاتر دارد.', 'apex-omega'));
+            }
+        } catch (\Throwable $e) {
+            return;
         }
 
-        Database::create_tables();
+        try {
+            Database::create_tables();
+        } catch (\Throwable $e) {
+            $pending[] = 'db';
+            error_log('[APEX Ω] activate: tables deferred — ' . $e->getMessage());
+        }
 
         // نقش و قابلیت
-        $role = get_role('administrator');
-        if ($role && !$role->has_cap('apex_manage_statistics')) {
-            $role->add_cap('apex_manage_statistics');
-        }
-        // نقش ویرایشگر هم اجازه داشته باشد (قابل تنظیم)
-        $editor = get_role('editor');
-        if ($editor && !$editor->has_cap('apex_manage_statistics')) {
-            // به‌صورت پیش‌فرض فقط ادمین؛ ویرایشگر را اضافه نمی‌کنیم مگر تنظیم شود
+        try {
+            $role = get_role('administrator');
+            if ($role && !$role->has_cap('apex_manage_statistics')) {
+                $role->add_cap('apex_manage_statistics');
+            }
+        } catch (\Throwable $e) {
+            $pending[] = 'cap';
         }
 
         // تنظیمات پیش‌فرض
@@ -31,11 +50,48 @@ class Activator {
             'enable_real_cron_hint' => true,
             'db_version' => Database::VERSION,
         ];
-        if (!get_option('apex_omega_settings')) {
-            add_option('apex_omega_settings', $defaults);
+        try {
+            if (!get_option('apex_omega_settings')) {
+                add_option('apex_omega_settings', $defaults);
+            }
+        } catch (\Throwable $e) {
+            $pending[] = 'settings';
         }
 
-        Scheduler::ensure_cron();
+        // 2.3.1: اگر سابقهٔ Fatal حافظه داریم، کرون را همین‌جا نساز؛ در init بعدی
+        // maybe_heal_cron خودش می‌سازد (آن مسیر سبک و idempotent است).
+        try {
+            if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) {
+                $pending[] = 'cron';
+            } else {
+                Scheduler::ensure_cron();
+            }
+        } catch (\Throwable $e) {
+            $pending[] = 'cron';
+        }
+
+        // 2.3.1: اگر مرحله‌ای رد شد ولی همین الان جا داریم، همان‌جا یک‌بار دیگر
+        // (بدون خطا) تلاش کن تا حالت عادی هیچ تغییری نکند.
+        if ($pending && function_exists('apex_omega_memory_tight') && !apex_omega_memory_tight()) {
+            if (in_array('db', $pending, true)) {
+                try { Database::create_tables(); $pending = array_values(array_diff($pending, ['db'])); } catch (\Throwable $e) {}
+            }
+            if (in_array('cron', $pending, true)) {
+                try { Scheduler::ensure_cron(); $pending = array_values(array_diff($pending, ['cron'])); } catch (\Throwable $e) {}
+            }
+            if (in_array('settings', $pending, true)) {
+                try { if (!get_option('apex_omega_settings')) add_option('apex_omega_settings', $defaults); $pending = array_values(array_diff($pending, ['settings'])); } catch (\Throwable $e) {}
+            }
+            if (in_array('cap', $pending, true)) {
+                try { $r = get_role('administrator'); if ($r && !$r->has_cap('apex_manage_statistics')) $r->add_cap('apex_manage_statistics'); $pending = array_values(array_diff($pending, ['cap'])); } catch (\Throwable $e) {}
+            }
+        }
+
+        if ($pending) {
+            update_option('apex_omega_activate_pending', ['steps' => $pending, 'at' => time()], false);
+        } else {
+            delete_option('apex_omega_activate_pending');
+        }
 
         // فلش پیام نصب
         set_transient('apex_omega_activated', 1, 30);

@@ -38,6 +38,56 @@ if (!function_exists('apex_omega_light_mode')) {
     }
 }
 
+if (!function_exists('apex_omega_recent_memory_fatal')) {
+    /**
+     * 2.3.1 — «حالت اضطراری حافظه».
+     *
+     * چرا این تابع لازم شد: با لاگ واقعی سایت (apex-omega-error.log / crash.log)
+     * معلوم شد خطای «یک خطای مهم در این وب‌سایت» مربوط به کد افزونه نیست؛
+     * روی این هاست هر ریکوئست با ~۸۲MB مصرف شروع می‌شود و وردپرس یک‌جا
+     * ۲۲۴MB دیگر برای یک کوئری می‌خواهد (peak=۵۸۶MB از سقف ۵۲۴MB).
+     * این اتفاق روی /wp-admin/plugins.php و حتی صفحهٔ فعال‌سازی هم رخ می‌دهد —
+     * یعنی قبل از اینکه افزونه چیزی اجرا کند. کاری که از دست ما برمی‌آید این است:
+     * ۱) در صفحه‌های سنگینِ خودمان، قبل از مصرف، جا را بسنجیم و نسخهٔ سبک بدهیم،
+     * ۲) هیچ کار اضافه‌ای (کرون، صف، لاگ) به همان ریکوئست اضافه نکنیم.
+     */
+    function apex_omega_recent_memory_fatal(int $window = 1800): bool {
+        static $cache = null;
+        if ($cache !== null) return $cache;
+        $log = get_option('apex_omega_fatal_log', []);
+        $events = (is_array($log) && !empty($log['events']) && is_array($log['events'])) ? $log['events'] : [];
+        $cache = false;
+        foreach ($events as $ev) {
+            if ((time() - (int) ($ev['at'] ?? 0)) > $window) continue;
+            if (stripos((string) ($ev['msg'] ?? ''), 'memory size') !== false) { $cache = true; break; }
+        }
+        if (!$cache && !empty($log['last_any']['msg']) && (time() - (int) ($log['last_any']['at'] ?? 0)) <= $window
+            && stripos((string) $log['last_any']['msg'], 'memory size') !== false) {
+            $cache = true;
+        }
+        return $cache;
+    }
+}
+
+if (!function_exists('apex_omega_memory_tight')) {
+    /**
+     * 2.3.1: آیا همین حالا «جا برای یک صفحهٔ سنگین» هست؟
+     * - اگر سقف نامحدود است: نه.
+     * - اگر در ۳۰ دقیقهٔ گذشته Fatal حافظه داشتیم: بله (مگر این‌که کاربر صریحاً
+     *   با ?apex_full=1 درخواست صفحهٔ کامل کرده باشد — راه فرار برای ادمین).
+     * - اگر مصرف فعلی از ۶۵٪ سقف بالاتر است: بله.
+     */
+    function apex_omega_memory_tight(): bool {
+        if (isset($_GET['apex_full']) && !empty($_GET['apex_full'])) return false;
+        if (apex_omega_recent_memory_fatal()) return true;
+        if (function_exists('apex_omega_light_mode') && apex_omega_light_mode()) return true;
+        if (!class_exists('\\ApexOmega\\Core\\Trace')) return false;
+        $ceiling = \ApexOmega\Core\Trace::memory_ceiling_bytes(512);
+        if ($ceiling <= 0) return false;
+        return memory_get_usage(true) >= ($ceiling * 0.65);
+    }
+}
+
 if (!function_exists('apex_omega_heavy_allowed')) {
     /**
      * 2.2.36: قفل ایمنی «عملیات سنگین».

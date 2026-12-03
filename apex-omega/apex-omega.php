@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.3.0
+ * Version:           2.3.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -60,7 +60,7 @@ if (!empty($_GET['apex_diag'])) {
     exit;
 }
 
-define('APEX_OMEGA_VERSION', '2.3.0');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.3.1');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -82,6 +82,24 @@ if (version_compare(PHP_VERSION, APEX_OMEGA_MIN_PHP, '<')) {
  * ۳۰ دقیقه غیرفعال می‌کند و ادمین با یک کلیک (یا خودکار) دوباره روشن می‌شود —
  * سایت هرگز برای ساعت‌ها با صفحهٔ خطا نمی‌ماند.
  */
+if (!function_exists('apex_omega_memory_limit_mb')) {
+    /**
+     * 2.3.1: سقف حافظه به مگابایت. `(int) ini_get('memory_limit')` برای «512M»
+     * صفر برمی‌گرداند و همین باعث می‌شد لاگ‌ها limit=0MB بدهند.
+     * -1 = نامحدود.
+     */
+    function apex_omega_memory_limit_mb(): int {
+        $v = trim((string) @ini_get('memory_limit'));
+        if ($v === '' || $v === '-1') return -1;
+        $unit = strtolower(substr($v, -1));
+        $num = (float) $v;
+        if ($unit === 'g') $num *= 1024;
+        elseif ($unit === 'm') $num *= 1;
+        elseif ($unit === 'k') $num /= 1024;
+        else $num /= 1048576; // بایت خالص
+        return (int) round($num);
+    }
+}
 if (!function_exists('apex_omega_fatal_guard')) {
     function apex_omega_fatal_guard(): void {
         static $done = false;
@@ -97,8 +115,10 @@ if (!function_exists('apex_omega_fatal_guard')) {
             // (get_option / update_option) ممکن است روی هاست ۵۱۲MB دوباره Fatal بدهد.
             $mem_peak_mb = round(memory_get_peak_usage(true) / 1048576);
             $mem_now_mb  = round(memory_get_usage(true) / 1048576);
-            $lim_bytes   = (int) ini_get('memory_limit');
-            $lim_mb      = $lim_bytes > 0 ? round($lim_bytes / 1048576) : -1;
+            // 2.3.1: (int) ini_get('memory_limit') برای «512M» عدد 0 می‌داد؛ به همین
+            // دلیل همهٔ لاگ‌ها limit=0MB نشان می‌دادند و منطق «آیا جا برای نوشتن هست؟»
+            // همیشه اشتباه تصمیم می‌گرفت. حالا واحدها را خودمان تبدیل می‌کنیم.
+            $lim_mb = apex_omega_memory_limit_mb();
             // 2.2.34: روی هاست‌های واقعی Fatal معمولاً در wp-includes/class-wpdb.php یا
             // functions.php رخ می‌دهد (وقتی یک کوئری سنگین حافظه را می‌خورد)، پس شرط قبلی
             // «فقط فایل خود افزونه» خطاهای مهم را از دست می‌داد. حالا همهٔ Fatalها ثبت
@@ -115,6 +135,11 @@ if (!function_exists('apex_omega_fatal_guard')) {
             // 2.2.40: فایل کوچک «crash» — مستقل از دیتابیس، تا حتی اگر DB نتواند بنویسد
             // (همان چیزی که در لاگ دیدیم: Fatal داخل UPDATE wp_options) مدرک داشته باشیم.
             if (function_exists('apex_omega_crash_append')) apex_omega_crash_append($msg, $file, (int) ($e['line'] ?? 0), $mem_now_mb, $mem_peak_mb, $lim_mb);
+            // 2.3.1: ردپای درون‌حافظه‌ای (Trace) را همین‌جا بنویس — بعد از Fatal،
+            // shutdown ممکن است با کمبود حافظه دوباره بمیرد و هیچ مدرکی نماند.
+            if (class_exists('\\ApexOmega\\Core\\Trace') && method_exists('\\ApexOmega\\Core\\Trace', 'flush_log')) {
+                \ApexOmega\Core\Trace::flush_log();
+            }
             $sig = md5($msg . '|' . basename($file) . ':' . (int)($e['line'] ?? 0));
             if ($sig === (string) ($data['last_sig'] ?? '') && (time() - (int) ($data['last_sig_at'] ?? 0)) < 300) {
                 // رکورد یکسان در ۵ دقیقهٔ اخیر ثبت شده است: نه رکورد تازه، نه UPDATE تازه.
@@ -316,6 +341,44 @@ if (is_admin()) {
 apex_omega_require('public/class-public.php');
 
 /**
+ * 2.3.1 — پیام روشن برای دو حالتی که در لاگ واقعی سایت دیده شد:
+ *  ۱) فعال‌سازی نصفه تمام شد (چون سایت همان لحظه با کمبود حافظه می‌مرد)
+ *  ۲) سایت همین حالا سابقهٔ Fatal حافظه دارد
+ * در هر دو حالت، به‌جای صفحهٔ مبهم و بی‌دلیل، یک نوتیس با «چه شد و چه کار کنم»
+ * نشان داده می‌شود. هیچ کلاس سنگینی هم لود نمی‌کند.
+ */
+if (is_admin()) {
+    add_action('admin_notices', function () {
+        if (!function_exists('current_user_can') || !current_user_can('manage_options')) return;
+        $act = get_option('apex_omega_activate_pending', []);
+        if (is_array($act) && !empty($act['steps'])) {
+            $map = ['db' => 'ساخت جداول', 'cron' => 'ثبت زمان‌بندی', 'settings' => 'تنظیمات پیش‌فرض', 'cap' => 'دسترسی مدیر'];
+            $names = [];
+            foreach ((array) $act['steps'] as $st) $names[] = $map[$st] ?? $st;
+            echo '<div class="notice notice-warning"><p><strong>APEX Ω:</strong> '
+                . esc_html('افزونه فعال شد، ولی این کارها به خاطر کمبود حافظهٔ همین لحظه به تعویق افتاد: ')
+                . '<code>' . esc_html(implode('، ', $names)) . '</code> '
+                . (in_array('db', (array) $act['steps'], true)
+                    ? esc_html('— ساخت جداول تا آزاد شدن حداقل ۱۶۰ مگابایت حافظه صبر می‌کند (این هاست همین حالا با کمبود حافظه درگیر است). ')
+                    : esc_html('— در پس‌زمینه (اولین ریکوئستی که حافظه آزاد شود) خودکار کامل می‌شود. '))
+                . '<a class="button button-small" href="' . esc_url(admin_url('admin.php?page=apex-omega')) . '">بررسی وضعیت</a></p></div>';
+        }
+        $log = get_option('apex_omega_fatal_log', []);
+        $last = is_array($log) && !empty($log['last_any']) ? $log['last_any'] : [];
+        if (!empty($last['msg']) && stripos((string) $last['msg'], 'memory size') !== false) {
+            $at = isset($last['at']) ? human_time_diff((int) $last['at']) . ' پیش' : '';
+            echo '<div class="notice notice-error"><p><strong>APEX Ω:</strong> '
+                . esc_html('آخرین خطای سایت «کمبود حافظه» بود (' . $at . ') در ')
+                . '<code>' . esc_html((string) ($last['file'] ?? '')) . '</code>. '
+                . esc_html('این خطا از فایل افزونه نیست؛ سقف حافظهٔ هاست (PHP memory_limit) پر شده است. ')
+                . esc_html('تا وقتی این وضعیت هست، صفحه‌های سنگین افزونه به‌صورت محافظت‌شده و سبک باز می‌شوند. ')
+                . '<a class="button button-small" href="' . esc_url(home_url('/?apex_diag=') . (defined('SECURE_AUTH_KEY') ? SECURE_AUTH_KEY : '')) . '">'
+                . esc_html('گزارش عیب‌یابی') . '</a></p></div>';
+        }
+    }, 0);
+}
+
+/**
  * 2.2.40 — اگر فایلی بارگذاری نشد، به‌جای سکوت، در پیشخوان بگو کدام فایل.
  * (این حالت وقتی رخ می‌دهد که آپلود zip ناقص بوده یا نسخهٔ PHP ناسازگار است.)
  */
@@ -355,13 +418,93 @@ add_action('plugins_loaded', function () {
     }
     // 1.9.4: مهاجرت DB خودکار بدون نیاز به reactivate (jobs + is_complete)
     add_action('init', function() {
+        // 2.3.1: فقط وقتی جا داریم. روی هاست کم‌حافظه، ساختن ۷ جدول در init می‌تواند
+        // همان «خطای مهم» را در هر صفحه بسازد؛ apex_omega_memory_tight خودش
+        // «سابقهٔ Fatal در ۳۰ دقیقه» و «مصرف بالای ۶۵٪» را می‌بیند.
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) return;
+        // 2.3.1: فقط یک‌بار در هر ۵ دقیقه چک کن، نه در هر ریکوئست (get_option ارزان است
+        // ولی این تابع روی سایت شلوغ هزاران بار در روز صدا زده می‌شد).
+        if ((int) get_transient('apex_omega_db_check_lock')) return;
+        set_transient('apex_omega_db_check_lock', 1, 300);
         $dbv = get_option('apex_omega_db_version', '0');
-        if (version_compare($dbv, \ApexOmega\Core\Database::VERSION, '<')) {
+        $pending = (int) get_option('apex_omega_db_pending', 0);
+        if (version_compare($dbv, \ApexOmega\Core\Database::VERSION, '<') || $pending) {
             \ApexOmega\Core\Database::create_tables();
+            if ($pending) delete_option('apex_omega_db_pending');
+        }
+        // 2.3.1: کارهای عقب‌افتادهٔ فعال‌سازی (کرون/تنظیمات) را همین‌جا تکمیل کن.
+        $act = get_option('apex_omega_activate_pending', []);
+        if (is_array($act) && !empty($act['steps'])) {
+            $left = (array) $act['steps'];
+            if (in_array('cron', $left, true)) {
+                try { class_exists('\\ApexOmega\\Core\\Scheduler') && \ApexOmega\Core\Scheduler::ensure_cron(); $left = array_values(array_diff($left, ['cron'])); } catch (\Throwable $e) {}
+            }
+            if (in_array('settings', $left, true)) {
+                try {
+                    if (!get_option('apex_omega_settings')) add_option('apex_omega_settings', ['db_version' => \ApexOmega\Core\Database::VERSION]);
+                    $left = array_values(array_diff($left, ['settings']));
+                } catch (\Throwable $e) {}
+            }
+            if (in_array('cap', $left, true)) {
+                try {
+                    $r = get_role('administrator');
+                    if ($r && !$r->has_cap('apex_manage_statistics')) $r->add_cap('apex_manage_statistics');
+                    $left = array_values(array_diff($left, ['cap']));
+                } catch (\Throwable $e) {}
+            }
+            if (in_array('db', $left, true)) {
+                try { \ApexOmega\Core\Database::create_tables(); $left = array_values(array_diff($left, ['db'])); } catch (\Throwable $e) {}
+            }
+            if ($left) { update_option('apex_omega_activate_pending', ['steps' => $left, 'at' => time()], false); }
+            else { delete_option('apex_omega_activate_pending'); apex_omega_boot_log('activate: deferred steps completed'); }
         }
     }, 15);
     // مهاجرت آدرس AI: api.gapgpt.app از دسترس خارج شد → api.gapgpt.ir (کلید و مدل دست‌نخورده)
-    \ApexOmega\Core\AI_Helper::migrate_endpoint();
+    // 2.3.1: این تابع در هر ریکوئست اجرا می‌شد؛ اگر کلاس ناقص لود شده بود، همان‌جا
+    // یک Fatal دیگر بود. حالا با محافظ.
+    try {
+        if (class_exists('\\ApexOmega\\Core\\AI_Helper') && method_exists('\\ApexOmega\\Core\\AI_Helper', 'migrate_endpoint')) {
+            \ApexOmega\Core\AI_Helper::migrate_endpoint();
+        }
+    } catch (\Throwable $e) {
+        apex_omega_boot_log('AI migrate FAIL :: ' . $e->getMessage());
+    }
+    // 2.3.1: اگر فعال‌سازی قبلی به خاطر کمبود حافظه نصفه ماند (settings/کرون/جدول)،
+    // همین‌جا در «اولین ریکوئست سبک» کاملش کن. بدون این، افزونه فعال ولی ناقص می‌ماند.
+    add_action('init', function () {
+        $act = get_option('apex_omega_activate_pending', []);
+        if (!is_array($act) || empty($act['steps'])) return;
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) return;
+        $left = (array) $act['steps'];
+        // 2.3.1: قبل از تلاش، جا را بسنج. اگر برای dbDelta جا نیست، همین حالا
+        // تلاش نکن (همان خطای مهمی است که می‌خواهیم حذف شود) — در ریکوئست بعدی
+        // که حافظه آزاد شد انجام می‌شود. کرون و تنظیمات سبک‌اند و همیشه انجام می‌شوند.
+        $can_db = true;
+        if (in_array('db', $left, true) && class_exists('\\ApexOmega\\Core\\Trace')) {
+            $free = \ApexOmega\Core\Trace::memory_headroom_mb(512);
+            $can_db = ($free < 0) || ($free >= 160); // dbDelta هفت جدول = حداقل ~۱۶۰MB جا
+        }
+        if (in_array('db', $left, true) && !$can_db) {
+            apex_omega_boot_log('activate: db still waiting for headroom');
+        }
+        if (in_array('db', $left, true) && $can_db && class_exists('\\ApexOmega\\Core\\Database')) {
+            try { \ApexOmega\Core\Database::create_tables(); $left = array_values(array_diff($left, ['db'])); } catch (\Throwable $e) {}
+        }
+        if (in_array('cron', $left, true) && class_exists('\\ApexOmega\\Core\\Scheduler')) {
+            try { \ApexOmega\Core\Scheduler::ensure_cron(); $left = array_values(array_diff($left, ['cron'])); } catch (\Throwable $e) {}
+        }
+        if (in_array('settings', $left, true)) {
+            if (!get_option('apex_omega_settings')) add_option('apex_omega_settings', ['db_version' => \ApexOmega\Core\Database::VERSION]);
+            $left = array_values(array_diff($left, ['settings']));
+        }
+        if (in_array('cap', $left, true)) {
+            $r = get_role('administrator');
+            if ($r && !$r->has_cap('apex_manage_statistics')) $r->add_cap('apex_manage_statistics');
+            $left = array_values(array_diff($left, ['cap']));
+        }
+        if ($left) update_option('apex_omega_activate_pending', ['steps' => $left, 'at' => time()], false);
+        else { delete_option('apex_omega_activate_pending'); apex_omega_boot_log('activate: deferred steps completed'); }
+    }, 12);
     // مهاجرت 1.9.3 → 2.1.7: سقف 1.5M → 10M + پاکسازی حالت ساده/حرفه‌ای منسوخ + فعال‌سازی نگهبان خودکار
     add_action('init', function() {
         $stored = get_option(\ApexOmega\Core\TierManager::OPTION_TIERS, null);

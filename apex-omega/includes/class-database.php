@@ -49,6 +49,27 @@ class Database {
 
     public static function create_tables(): void {
         global $wpdb;
+        /**
+         * 2.3.1 — «قبل از ساختن، جا را بسنج».
+         *
+         * activation-smoke نشان داد موقع فعال‌سازی، dbDelta هفت جدول را یکی‌یکی
+         * می‌سازد و روی هاستی که خودش با ۸۲MB مصرف و Fatal حافظه دست‌وپنجه نرم
+         * می‌کند همین کار می‌تواند آخرین نی باشد. اگر جا نداریم، جداول ساخته
+         * نمی‌شوند ولی افزونه هم نمی‌میرد: یک گزینه ثبت می‌شود و در اولین
+         * ریکوئستی که جا داشت یا با یک کلیک از پیشخوان، دوباره تلاش می‌شود.
+         */
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) {
+            update_option('apex_omega_db_pending', time(), false);
+            if (class_exists('\\ApexOmega\\Core\\Trace')) {
+                \ApexOmega\Core\Trace::file_append_raw(sprintf(
+                    "[%s] DB: create_tables deferred (memory tight, used=%sMB limit=%sMB)\n",
+                    gmdate('Y-m-d H:i:s'),
+                    round(memory_get_usage(true) / 1048576),
+                    function_exists('apex_omega_memory_limit_mb') ? apex_omega_memory_limit_mb() : -1
+                ));
+            }
+            return;
+        }
         $charset = $wpdb->get_charset_collate();
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
@@ -178,6 +199,7 @@ class Database {
         dbDelta($sql4);
 
         update_option('apex_omega_db_version', self::VERSION);
+        delete_option('apex_omega_db_pending');
     }
 
     public static function drop_tables(bool $force = false): void {
