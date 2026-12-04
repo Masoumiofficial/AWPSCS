@@ -34,7 +34,27 @@ if (!function_exists('apex_omega_light_mode')) {
     /** 2.2.36: «حالت سبک» — همهٔ عملیات سنگین را کم‌هزینه می‌کند (برای هاست‌های کم‌حافظه) */
     function apex_omega_light_mode(): bool {
         $v = get_option('apex_omega_light_mode', null);
-        return $v === null ? false : !empty($v);
+        if ($v === null || empty($v)) return false;
+        // 2.3.4: «حالت سبک» وقتی خودکار روشن شده باشد باید خودش هم خاموش شود.
+        // باگ قبلی: بعد از یک Fatal، حالت سبک برای همیشه روشن می‌ماند — یعنی
+        // زمان‌بندی، صف و AI تا ابد متوقف و «آخرین اجرا ۶۰۰ دقیقه پیش» ثابت.
+        // حالا اگر ۶ ساعت از روشن شدن خودکار گذشته و در ۳۰ دقیقهٔ اخیر Fatal
+        // حافظه نبوده، خودش خاموش می‌شود (کاربر هم دستی می‌تواند خاموشش کند).
+        $auto = get_option('apex_omega_light_auto_on', []);
+        if (is_array($auto) && !empty($auto['at'])) {
+            $age = time() - (int) $auto['at'];
+            if ($age > 6 * HOUR_IN_SECONDS
+                && function_exists('apex_omega_recent_memory_fatal')
+                && !apex_omega_recent_memory_fatal(1800)) {
+                update_option('apex_omega_light_mode', 0, false);
+                delete_option('apex_omega_light_auto_on');
+                if (function_exists('apex_omega_boot_log')) {
+                    apex_omega_boot_log('light mode: auto-off after ' . round($age / 3600, 1) . 'h with no memory fatal');
+                }
+                return false;
+            }
+        }
+        return true;
     }
 }
 

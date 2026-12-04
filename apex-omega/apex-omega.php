@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.3.3
+ * Version:           2.3.4
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 }
 
 
-define('APEX_OMEGA_VERSION', '2.3.3');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.3.4');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -232,6 +232,31 @@ if (!defined('APEX_OMEGA_SAFE_MODE')) {
  * تنها جای «جلوتر» که در اختیار ماست، همین خط اول افزونه است: قبل از هر بار
  * سنگینی، سقف حافظه را همان‌جا بالا ببر. هیچ کلاس/دیتابیسی لازم نیست.
  */
+if (!function_exists('apex_omega_diag_key')) {
+    /**
+     * 2.3.4 — کلید تشخیصِ قابل‌خواندن (یک منبع حقیقت برای نوتیس، دکمه و خود صفحهٔ تشخیص).
+     * چرا: SECURE_AUTH_KEY در wp-config تصادفی است و کاراکترهایی مثل «+ , ~ $ %» دارد؛
+     * اگر در URL گذاشته شود خراب می‌شود. این کلید فقط حرف و رقم است.
+     */
+    function apex_omega_diag_key(): string {
+        $k = (string) get_option('apex_omega_diag_key', '');
+        if ($k === '' || !preg_match('/^[A-Za-z0-9]{16,64}$/', $k)) {
+            $seed = (defined('AUTH_SALT') ? (string) AUTH_SALT : 'apex')
+                . (function_exists('home_url') ? home_url('/') : '')
+                . (function_exists('wp_generate_password') ? wp_generate_password(32, false) : uniqid('', true));
+            $k = substr(preg_replace('/[^A-Za-z0-9]/', '', hash('sha256', $seed)), 0, 24);
+            update_option('apex_omega_diag_key', $k, false);
+        }
+        return $k;
+    }
+}
+
+if (!function_exists('apex_omega_diag_url')) {
+    function apex_omega_diag_url(): string {
+        return (function_exists('home_url') ? home_url('/') : '/') . '?apex_diag=' . rawurlencode(apex_omega_diag_key());
+    }
+}
+
 if (!function_exists('apex_omega_early_memory_headroom')) {
     function apex_omega_early_memory_headroom(): void {
         $raw = trim((string) @ini_get('memory_limit'));
@@ -269,138 +294,153 @@ if (!function_exists('apex_omega_early_memory_headroom')) {
 }
 apex_omega_early_memory_headroom();
 
-/**
- * 2.2.41 — «پنجرهٔ نجات»: خواندن لاگ‌ها بدون ورود به پیشخوان.
- * چون وقتی پیشخوان خطای مهم می‌دهد، هیچ دکمه‌ای در دسترس نیست.
- * آدرس (فقط برای کسی که کلید امنیتی سایت را دارد):
- *   https://example.com/?apex_diag=<SECURE_AUTH_KEY>
- * خروجی متنی: نسخه، PHP، حافظه، boot.log، crash.log، error.log، آخرین خطاها.
- */
+if (!function_exists('apex_omega_diag_report')) {
+    /**
+     * 2.3.4 — «گزارش تشخیص»، یک نسخه برای همه.
+     *
+     * تا 2.3.3 دو نسخهٔ موازی وجود داشت (کلید SECURE و کلید افزونه) و هر تغییر
+     * باید دو بار نوشته می‌شد؛ نتیجه‌اش دو باگ بود (یکی TypeError می‌داد، یکی
+     * با `{` ناقص Parse Error). حالا فقط همین تابع گزارش می‌سازد.
+     *
+     * هر بخش داخل try/catch است: یک کوئری سنگین روی هاست تنگ نباید کل گزارش
+     * را با خودش ببرد — کاربر باید حداقل «حافظه و ساعت اجرا» را ببیند.
+     */
+    function apex_omega_diag_report(): string {
+        $L = [];
+        $L[] = 'APEX Ω diagnostics — ' . gmdate('Y-m-d H:i:s') . ' UTC';
+        $L[] = 'PHP ' . PHP_VERSION . ' | memory_limit=' . ini_get('memory_limit')
+            . ' | used=' . round(memory_get_usage(true) / 1048576) . 'MB'
+            . ' | peak=' . round(memory_get_peak_usage(true) / 1048576) . 'MB';
+        $L[] = 'plugin version: ' . (defined('APEX_OMEGA_VERSION') ? APEX_OMEGA_VERSION : '(file did not reach the constant)');
+        $L[] = 'ABSPATH=' . (defined('ABSPATH') ? ABSPATH : '?');
+
+        // ۱) بالا بردن حافظه — در 2.3.3 اینجا معلوم می‌شود واقعاً اعمال شد یا نه
+        if (!empty($GLOBALS['apex_mem_raise'])) {
+            $mr = $GLOBALS['apex_mem_raise'];
+            $L[] = 'memory raise: ' . ($mr['from'] ?? '?') . ' -> ' . ($mr['to'] ?? '?')
+                . (!empty($mr['ok']) ? ' (applied)' : ' (refused by host — needs php.ini / hPanel)');
+        }
+        $raw = trim((string) @ini_get('memory_limit'));
+        if ($raw !== '' && $raw !== '-1' && (float) $raw < 1024) {
+            $unit = strtolower(substr($raw, -1));
+            $mb = (float) $raw * ($unit === 'g' ? 1024 : ($unit === 'k' ? 1 / 1024 : 1));
+            if ($mb < 1024) {
+                $L[] = 'note: memory_limit is ' . round($mb) . 'M. 1024M is recommended on this host.';
+            }
+        }
+
+        // ۲) قفل‌ها: چرا «زمان‌بندی» یا «آمار» حرکت نمی‌کند
+        $L[] = '';
+        $L[] = '===== gates =====';
+        $light = get_option('apex_omega_light_mode', null);
+        $L[] = 'light mode: ' . ($light === null ? 'never set' : (empty($light) ? 'off' : 'ON'));
+        $auto = get_option('apex_omega_light_auto_on', []);
+        if (is_array($auto) && !empty($auto['at'])) {
+            $L[] = 'light mode auto-on: ' . human_time_diff((int) $auto['at']) . ' ago — ' . substr((string) ($auto['why'] ?? ''), 0, 120);
+        }
+        $block = (int) get_option('apex_omega_heavy_block_until', 0);
+        $L[] = 'heavy block: ' . ($block > time() ? 'LOCKED ' . (int) ceil(($block - time()) / 60) . ' more min' : 'open');
+        $L[] = 'memory_tight(): ' . (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight() ? 'TRUE (heavy work skipped)' : 'false');
+        $L[] = 'recent memory fatal (30 min): ' . (function_exists('apex_omega_recent_memory_fatal') && apex_omega_recent_memory_fatal() ? 'YES' : 'no');
+
+        // ۳) زمان‌بندی
+        $L[] = '';
+        $L[] = '===== cron =====';
+        $next = function_exists('wp_next_scheduled') ? wp_next_scheduled('apex_omega_tick') : 0;
+        $L[] = 'apex_omega_tick: ' . ($next
+            ? ($next > time() ? 'next in ' . human_time_diff(time(), (int) $next) : absint(time() - (int) $next) . 's OVERDUE')
+            : 'NOT SCHEDULED');
+        $L[] = 'last tick run: ' . ((int) get_option('apex_omega_last_cron_run', 0)
+            ? human_time_diff((int) get_option('apex_omega_last_cron_run', 0)) . ' ago' : 'never');
+        $L[] = 'DISABLE_WP_CRON: ' . (defined('DISABLE_WP_CRON') && DISABLE_WP_CRON ? 'true (server cron needed)' : 'false');
+        if (function_exists('wp_get_ready_cron_jobs')) {
+            $ready = wp_get_ready_cron_jobs();
+            $L[] = 'jobs ready to run now: ' . (is_array($ready) ? count($ready) : 0);
+        }
+        $act = get_option('apex_omega_activate_pending', []);
+        $L[] = 'deferred activation: ' . (is_array($act) && !empty($act['steps'])
+            ? implode(',', (array) $act['steps']) . ' (waiting ' . human_time_diff((int) ($act['at'] ?? time())) . ')'
+            : 'none');
+
+        // ۴) «چه چیزی ۲۲۴ مگابایت می‌خواهد؟»
+        global $wpdb;
+        $L[] = '';
+        $L[] = '===== database / memory culprits =====';
+        try {
+            if (is_object($wpdb) && isset($wpdb->options)) {
+                $tot = $wpdb->get_row("SELECT COUNT(*) AS n, SUM(LENGTH(option_value)) AS b FROM {$wpdb->options}", ARRAY_A);
+                if ($tot) $L[] = 'wp_options: ' . (int) $tot['n'] . ' rows, ' . round(((int) $tot['b']) / 1048576, 1) . 'MB total';
+                $al = $wpdb->get_row("SELECT COUNT(*) AS n, SUM(LENGTH(option_value)) AS b FROM {$wpdb->options} WHERE autoload IN ('yes','on','auto')", ARRAY_A);
+                if ($al) $L[] = 'autoloaded: ' . (int) $al['n'] . ' rows, ' . round(((int) $al['b']) / 1048576, 1) . 'MB  <-- loaded on EVERY request';
+                $big = $wpdb->get_results("SELECT option_name, LENGTH(option_value) AS b, autoload FROM {$wpdb->options} WHERE LENGTH(option_value) > 1048576 ORDER BY b DESC LIMIT 12", ARRAY_A);
+                if ($big) {
+                    $L[] = 'options bigger than 1MB:';
+                    foreach ($big as $r) $L[] = '  ' . round(((int) $r['b']) / 1048576, 1) . 'MB  autoload=' . $r['autoload'] . '  ' . $r['option_name'];
+                }
+                $tables = $wpdb->get_results('SHOW TABLE STATUS', ARRAY_A);
+                if ($tables) {
+                    usort($tables, function ($a, $b) { return (int) ($b['Data_length'] ?? 0) <=> (int) ($a['Data_length'] ?? 0); });
+                    $L[] = 'tables (top 10 by size):';
+                    foreach (array_slice($tables, 0, 10) as $t) {
+                        $L[] = '  ' . round(((int) ($t['Data_length'] ?? 0)) / 1048576, 1) . 'MB  ' . ($t['Name'] ?? '?') . '  rows~' . ($t['Rows'] ?? '?');
+                    }
+                }
+                $jq = $wpdb->get_var("SHOW TABLES LIKE '{$wpdb->prefix}jetpack_sync_queue'");
+                $L[] = 'jetpack_sync_queue: ' . ($jq
+                    ? 'EXISTS (' . (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}jetpack_sync_queue") . ' rows)'
+                    : 'none');
+            } else {
+                $L[] = '(no $wpdb — this is not a full WordPress request)';
+            }
+        } catch (\Throwable $e) {
+            $L[] = 'db section failed: ' . $e->getMessage();
+        }
+
+        // ۵) دنبالهٔ لاگ‌ها (آخر ۸ کیلوبایت هرکدام)
+        $dir = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : __DIR__;
+        foreach (['apex-omega-boot.log', 'apex-omega-crash.log', 'apex-omega-error.log', 'debug.log'] as $f) {
+            $L[] = '';
+            $L[] = '===== ' . $f . ' =====';
+            $path = rtrim($dir, '/\\') . '/' . $f;
+            if (!is_readable($path)) { $L[] = '(not found)'; continue; }
+            $size = (int) @filesize($path);
+            $L[] = '(size ' . $size . ' bytes — last 8KB)';
+            $fh = @fopen($path, 'rb');
+            if (!$fh) { $L[] = '(cannot open)'; continue; }
+            if ($size > 8192) @fseek($fh, $size - 8192);
+            $L[] = trim((string) @stream_get_contents($fh));
+            @fclose($fh);
+        }
+
+        return implode("\n", $L) . "\n";
+    }
+}
+
 if (!empty($_GET['apex_diag'])) {
     $__k = (string) $_GET['apex_diag'];
     $__expect = defined('SECURE_AUTH_KEY') ? (string) SECURE_AUTH_KEY : '';
-    if ($__expect !== '' && hash_equals($__expect, $__k)) {
-        if (!headers_sent()) header('Content-Type: text/plain; charset=utf-8');
-        $__dir = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : __DIR__;
-        $__out = [];
-        $__out[] = 'APEX Ω diagnostics — ' . gmdate('Y-m-d H:i:s') . ' UTC';
-        $__out[] = 'PHP ' . PHP_VERSION . ' | memory_limit=' . ini_get('memory_limit') . ' | used=' . round(memory_get_usage(true) / 1048576) . 'MB';
-        // 2.3.2: دیاگ قبل از بالا بردن حافظه اجرا می‌شود؛ پس خودش هم سقف را می‌سنجد
-        $__raw = trim((string) @ini_get('memory_limit'));
-        if ($__raw !== '' && $__raw !== '-1') {
-            $__b = (float) $__raw;
-            if (strtolower(substr($__raw, -1)) === 'g') $__b *= 1073741824;
-            elseif (strtolower(substr($__raw, -1)) === 'm') $__b *= 1048576;
-            elseif (strtolower(substr($__raw, -1)) === 'k') $__b *= 1024;
-            if ($__b < 1024 * 1048576) {
-                $__out[] = 'memory note: memory_limit is below 1024M. The plugin raises it to 1G on every admin '
-                    . 'request when the host allows it (see boot.log "memory: early raise"). If boot.log says '
-                    . '"(host refused)", set memory_limit = 1024M in php.ini / hPanel — nothing inside WordPress can override that.';
-            }
-        }
-        if (!empty($GLOBALS['apex_mem_raise'])) {
-            $__mr = $GLOBALS['apex_mem_raise'];
-            $__out[] = 'memory raise: ' . ($__mr['from'] ?? '?') . ' -> ' . ($__mr['to'] ?? '?') . (!empty($__mr['ok']) ? ' (applied)' : ' (refused by host)');
-        }
-        $__out[] = 'plugin version: ' . (defined('APEX_OMEGA_VERSION') ? APEX_OMEGA_VERSION : '(file did not reach the constant)');
-        $__out[] = 'ABSPATH=' . ABSPATH;
-        /**
-         * 2.3.2: «چه چیزی ۲۲۴ مگابایت می‌خواهد؟» — بدون هیچ پلاگین دیگری.
-         * گزارش لاگ نشان داد مرگ در کوئری ۱۳۴ و در فایل وردپرس رخ می‌دهد؛ پس
-         * باید بدانیم کدام گزینهٔ autoload یا کدام جدول، آن حجم را اشغال کرده است.
-         * این بخش فقط با کلید امنیتی در دسترس است و هیچ چیزی را تغییر نمی‌دهد.
-         */
-        global $wpdb;
-        if (is_object($wpdb)) {
-            $__out[] = '';
-            $__out[] = '===== database / memory culprits =====';
-            $__tot = $wpdb->get_row("SELECT COUNT(*) AS n, SUM(LENGTH(option_value)) AS b FROM {$wpdb->options}", ARRAY_A);
-            if ($__tot) $__out[] = 'wp_options rows=' . (int) $__tot['n'] . ' total=' . round(((int) $__tot['b']) / 1048576, 1) . 'MB';
-            $__auto = $wpdb->get_row("SELECT COUNT(*) AS n, SUM(LENGTH(option_value)) AS b FROM {$wpdb->options} WHERE autoload IN ('yes','on','auto')", ARRAY_A);
-            if ($__auto) $__out[] = 'autoloaded rows=' . (int) $__auto['n'] . ' total=' . round(((int) $__auto['b']) / 1048576, 1) . 'MB  <-- this is loaded on EVERY request';
-            $__big = $wpdb->get_results("SELECT option_name, LENGTH(option_value) AS b, autoload FROM {$wpdb->options} WHERE LENGTH(option_value) > 1048576 ORDER BY b DESC LIMIT 12", ARRAY_A);
-            if ($__big) {
-                $__out[] = 'options bigger than 1MB:';
-                foreach ($__big as $__r) $__out[] = '  ' . round(((int) $__r['b']) / 1048576, 1) . 'MB  autoload=' . $__r['autoload'] . '  ' . $__r['option_name'];
-            }
-            $__tables = $wpdb->get_results('SHOW TABLE STATUS', ARRAY_A);
-            if ($__tables) {
-                $__out[] = 'tables (top 10 by data size):';
-                usort($__tables, function ($a, $b) { return (int) ($b['Data_length'] ?? 0) <=> (int) ($a['Data_length'] ?? 0); });
-                foreach (array_slice($__tables, 0, 10) as $__t) {
-                    $__out[] = '  ' . round(((int) ($__t['Data_length'] ?? 0)) / 1048576, 1) . 'MB  ' . ($__t['Name'] ?? '?') . '  rows~' . ($__t['Rows'] ?? '?');
-                }
-            }
-            $__jq = $wpdb->get_var("SHOW TABLES LIKE '{$wpdb->prefix}jetpack_sync_queue'");
-            $__out[] = 'jetpack_sync_queue table: ' . ($__jq ? 'EXISTS (' . (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}jetpack_sync_queue") . ' rows)' : 'none');
-            $__out[] = 'PHP memory_limit now=' . ini_get('memory_limit') . ' | peak this request=' . round(memory_get_peak_usage(true) / 1048576) . 'MB';
-        }
-        foreach (['apex-omega-boot.log', 'apex-omega-crash.log', 'apex-omega-error.log', 'debug.log'] as $__f) {
-            $__p = rtrim($__dir, '/\\') . '/' . $__f;
-            $__out[] = '';
-            $__out[] = '===== ' . $__f . ' =====';
-            if (!is_readable($__p)) { $__out[] = '(not found at ' . $__p . ')'; continue; }
-            $__sz = (int) @filesize($__p);
-            $__out[] = '(size ' . $__sz . ' bytes, showing last 8KB)';
-            $__fh = @fopen($__p, 'rb');
-            if ($__fh) {
-                if ($__sz > 8192) @fseek($__fh, $__sz - 8192);
-                $__out[] = (string) @stream_get_contents($__fh);
-                @fclose($__fh);
-            }
-        }
-        echo implode("\n", $__out);
-        exit;
-    }
-    // 2.3.3: «wrong key» تنها چیزی بود که این صفحه می‌گفت، ولی کاربر نمی‌داند
-    // SECURE_AUTH_KEY سایتش چیست (در wp-config.php تصادفی است). حالا:
-    //  - اثر انگشت (fingerprint) کلید مورد انتظار چاپ می‌شود تا با wp-config مقایسه شود،
-    //  - یک کلید ثابت جایگزین هم پذیرفته می‌شود که از لاگ/نوتیس ساخته می‌شود.
-    if (!headers_sent()) header('Content-Type: text/plain; charset=utf-8');
     $__alt = (string) get_option('apex_omega_diag_key', '');
-    // 2.3.3: $__k در ابتدای همین بلوک ساخته شده؛ قبلاً اینجا اشتباهاً $k نوشته شده بود
-    // که در این scope وجود ندارد و hash_equals با null یک TypeError می‌داد
-    // (یعنی خود صفحهٔ تشخیص می‌مرد). با is_string هم محافظت شده است.
-    if (is_string($__alt) && $__alt !== '' && is_string($__k) && $__k !== '' && hash_equals($__alt, $__k)) {
-        echo 'APEX Ω diagnostics (alt key) — ' . gmdate('Y-m-d H:i:s') . ' UTC' . "\n";
-        echo 'PHP ' . PHP_VERSION . ' | memory_limit=' . ini_get('memory_limit') . ' | used=' . round(memory_get_usage(true) / 1048576) . "MB\n";
-        echo 'plugin version: ' . (defined('APEX_OMEGA_VERSION') ? APEX_OMEGA_VERSION : '(not reached)') . "\n\n";
-        global $wpdb;
-        echo "\n===== database / memory culprits =====\n";
-        if (is_object($wpdb)) {
-            $__tot = $wpdb->get_row("SELECT COUNT(*) AS n, SUM(LENGTH(option_value)) AS b FROM {$wpdb->options}", ARRAY_A);
-            if ($__tot) echo 'wp_options rows=' . (int) $__tot['n'] . ' total=' . round(((int) $__tot['b']) / 1048576, 1) . "MB\n";
-            $__auto = $wpdb->get_row("SELECT COUNT(*) AS n, SUM(LENGTH(option_value)) AS b FROM {$wpdb->options} WHERE autoload IN ('yes','on','auto')", ARRAY_A);
-            if ($__auto) echo 'autoloaded rows=' . (int) $__auto['n'] . ' total=' . round(((int) $__auto['b']) / 1048576, 1) . "MB  <-- loaded on EVERY request\n";
-            $__big = $wpdb->get_results("SELECT option_name, LENGTH(option_value) AS b, autoload FROM {$wpdb->options} WHERE LENGTH(option_value) > 1048576 ORDER BY b DESC LIMIT 12", ARRAY_A);
-            if ($__big) { echo "options bigger than 1MB:\n"; foreach ($__big as $__r) echo '  ' . round(((int) $__r['b']) / 1048576, 1) . 'MB  autoload=' . $__r['autoload'] . '  ' . $__r['option_name'] . "\n"; }
-            $__tables = $wpdb->get_results('SHOW TABLE STATUS', ARRAY_A);
-            if ($__tables) {
-                usort($__tables, function ($a, $b) { return (int) ($b['Data_length'] ?? 0) <=> (int) ($a['Data_length'] ?? 0); });
-                echo "tables (top 10 by data size):\n";
-                foreach (array_slice($__tables, 0, 10) as $__t) echo '  ' . round(((int) ($__t['Data_length'] ?? 0)) / 1048576, 1) . 'MB  ' . ($__t['Name'] ?? '?') . '  rows~' . ($__t['Rows'] ?? '?') . "\n";
-            }
-            $__jq = $wpdb->get_var("SHOW TABLES LIKE '{$wpdb->prefix}jetpack_sync_queue'");
-            echo 'jetpack_sync_queue table: ' . ($__jq ? 'EXISTS (' . (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}jetpack_sync_queue") . " rows)\n" : "none\n");
+    // 2.3.4: اگر مرورگر «+» را فاصله کرد، شکل اصلی را هم امتحان کن
+    $__try = ($__k !== '' && strpos($__k, ' ') !== false) ? str_replace(' ', '+', $__k) : $__k;
+    $__ok = ($__expect !== '' && $__k !== '' && hash_equals($__expect, $__k))
+        || ($__expect !== '' && $__try !== '' && hash_equals($__expect, $__try))
+        || ($__alt !== '' && $__k !== '' && hash_equals($__alt, $__k));
+
+    if (!headers_sent()) header('Content-Type: text/plain; charset=utf-8');
+    if (!$__ok) {
+        // «wrong key» نباید بن‌بست باشد: کلید درست را همان‌جا نشان بده.
+        echo 'APEX Ω diagnostics: wrong key.' . "\n";
+        echo 'expected key fingerprint: ' . ($__expect !== '' ? substr(hash('sha256', $__expect), 0, 12) : '(SECURE_AUTH_KEY not defined!)') . "\n";
+        echo 'your key fingerprint: ' . ($__k !== '' ? substr(hash('sha256', $__k), 0, 12) : '(empty)') . "\n";
+        if ($__alt !== '') {
+            echo "\n" . 'site key — این را در آدرس بگذار:' . "\n";
+            echo '  ' . (function_exists('apex_omega_diag_url') ? apex_omega_diag_url() : '/?apex_diag=' . rawurlencode($__alt)) . "\n";
+            echo '  emergency off: /wp-admin/?apex_panic=1&apex_panic_key=' . $__alt . "\n";
         }
-        echo "\n";
-        $__dir2 = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : __DIR__;
-        foreach (['apex-omega-boot.log', 'apex-omega-crash.log', 'apex-omega-error.log', 'debug.log'] as $__f2) {
-            $__p2 = rtrim($__dir2, '/\\') . '/' . $__f2;
-            echo '===== ' . $__f2 . " =====\n";
-            if (!is_readable($__p2)) { echo "(not found)\n\n"; continue; }
-            $__sz2 = (int) @filesize($__p2);
-            echo '(size ' . $__sz2 . " bytes, last 8KB)\n";
-            $__fh2 = @fopen($__p2, 'rb');
-            if ($__fh2) { if ($__sz2 > 8192) @fseek($__fh2, $__sz2 - 8192); echo (string) @stream_get_contents($__fh2); @fclose($__fh2); }
-            echo "\n";
-        }
+        echo "\n" . 'SECURE_AUTH_KEY (wp-config.php) also works.' . "\n";
         exit;
     }
-    echo 'APEX Ω diagnostics: wrong key.' . "\n";
-    echo 'expected key fingerprint: ' . ($__expect !== '' ? substr(hash('sha256', $__expect), 0, 12) : '(SECURE_AUTH_KEY not defined!)') . "\n";
-    echo 'your key fingerprint: ' . ($__k !== '' ? substr(hash('sha256', $__k), 0, 12) : '(empty)') . "\n";
-    echo 'SECURE_AUTH_KEY lives in wp-config.php; an alternative key can be generated from the plugin admin notice.' . "\n";
+    echo apex_omega_diag_report();
     exit;
 }
 
@@ -526,7 +566,10 @@ if (is_admin()) {
                 . '<code>' . esc_html((string) ($last['file'] ?? '')) . '</code>. '
                 . esc_html('این خطا از فایل افزونه نیست؛ سقف حافظهٔ هاست (PHP memory_limit) پر شده است. ')
                 . esc_html('تا وقتی این وضعیت هست، صفحه‌های سنگین افزونه به‌صورت محافظت‌شده و سبک باز می‌شوند. ')
-                . '<a class="button button-small" href="' . esc_url(home_url('/?apex_diag=') . (defined('SECURE_AUTH_KEY') ? SECURE_AUTH_KEY : '')) . '">'
+                // 2.3.4: این دکمه قبلاً خودِ SECURE_AUTH_KEY را در URL می‌گذاشت؛ آن کلید
+                // کاراکترهای خاص دارد و در آدرس خراب می‌شد (لینک کاربر «%y90XYuMdV(» را
+                // می‌دید و «wrong key» می‌گرفت). حالا از کلید امنِ قابل‌خواندن استفاده می‌کند.
+                . '<a class="button button-small" href="' . esc_url(apex_omega_diag_url()) . '">'
                 . esc_html('گزارش عیب‌یابی') . '</a></p></div>';
         }
     }, 0);
@@ -545,6 +588,63 @@ if (!empty($GLOBALS['apex_load_failures']) && is_array($GLOBALS['apex_load_failu
             . esc_html('(دوباره همین zip را از Releases نصب کن.)') . '</p></div>';
     });
 }
+
+
+
+/**
+ * 2.3.4 — «زمان‌بندی عقب‌افتاده» را در admin_init ترمیم کن، نه در init.
+ *
+ * چرا: روی این سایت، مسیر init به‌خاطر memory_tight زودتر return می‌کرد و
+ * گام «ثبت زمان‌بندی» برای همیشه «به تعویق افتاد» می‌ماند؛ حتی دکمهٔ
+ * «ترمیم و اجرای فوری» هم چون در HEAVY_ACTIONS بود با 429 رد می‌شد.
+ * admin_init همیشه اجرا می‌شود (هر بازدید پیشخوان) و این کار ارزان است:
+ * فقط یک wp_next_scheduled + در صورت نیاز wp_schedule_event.
+ */
+add_action('admin_init', function () {
+    if (!function_exists('wp_next_scheduled')) return;
+    if ((int) get_transient('apex_omega_cron_repair_lock')) return;
+    set_transient('apex_omega_cron_repair_lock', 1, 300);
+    if (!wp_next_scheduled('apex_omega_tick') && class_exists('\\ApexOmega\\Core\\Scheduler')) {
+        try {
+            \ApexOmega\Core\Scheduler::ensure_cron();
+            if (function_exists('apex_omega_boot_log')) {
+                apex_omega_boot_log('cron: repaired from admin_init -> ' . (wp_next_scheduled('apex_omega_tick') ? 'scheduled' : 'still missing'));
+            }
+        } catch (\Throwable $e) {}
+    }
+    // 2.3.4: بعد از ترمیم، گام‌های سبکی را که واقعاً انجام شدند از لیست «به تعویق
+    // افتاد» بردار — وگرنه نوتیس تا ابد می‌ماند حتی وقتی کار انجام شده است.
+    // (روی این هاست گام‌های settings/cap هم هرگز نمی‌رسیدند، چون پرچم قبلی به
+    // خاطر memory_tight رد می‌شد.)
+    $__act = get_option('apex_omega_activate_pending', []);
+    if (is_array($__act) && !empty($__act['steps'])) {
+        $__left = (array) $__act['steps'];
+        // گام کرون: اگر همین حالا زمان‌بندی شده، دیگر «عقب‌افتاده» نیست.
+        if (in_array('cron', $__left, true) && function_exists('wp_next_scheduled') && wp_next_scheduled('apex_omega_tick')) {
+            $__left = array_values(array_diff($__left, ['cron']));
+        }
+        if (in_array('settings', $__left, true)) {
+            try {
+                if (!get_option('apex_omega_settings') && class_exists('\\ApexOmega\\Core\\Database')) {
+                    add_option('apex_omega_settings', ['db_version' => \ApexOmega\Core\Database::VERSION]);
+                }
+                if (get_option('apex_omega_settings')) $__left = array_values(array_diff($__left, ['settings']));
+            } catch (\Throwable $e) {}
+        }
+        if (in_array('cap', $__left, true)) {
+            try {
+                $__r = get_role('administrator');
+                if ($__r && !$__r->has_cap('apex_manage_statistics')) $__r->add_cap('apex_manage_statistics');
+                $__left = array_values(array_diff($__left, ['cap']));
+            } catch (\Throwable $e) {}
+        }
+        if (count($__left) !== count((array) $__act['steps'])) {
+            if ($__left) update_option('apex_omega_activate_pending', ['steps' => $__left, 'at' => (int) ($__act['at'] ?? time())], false);
+            else delete_option('apex_omega_activate_pending');
+        }
+    }
+}, 4);
+
 
 function apex_omega(): \ApexOmega\Core\Plugin {
     static $instance = null;
@@ -591,7 +691,10 @@ add_action('plugins_loaded', function () {
         if (is_array($act) && !empty($act['steps'])) {
             $left = (array) $act['steps'];
             if (in_array('cron', $left, true)) {
-                try { class_exists('\\ApexOmega\\Core\\Scheduler') && \ApexOmega\Core\Scheduler::ensure_cron(); $left = array_values(array_diff($left, ['cron'])); } catch (\Throwable $e) {}
+                try {
+                    if (class_exists('\\ApexOmega\\Core\\Scheduler')) \ApexOmega\Core\Scheduler::ensure_cron();
+                    if (wp_next_scheduled('apex_omega_tick')) $left = array_values(array_diff($left, ['cron']));
+                } catch (\Throwable $e) {}
             }
             if (in_array('settings', $left, true)) {
                 try {
@@ -625,18 +728,29 @@ add_action('plugins_loaded', function () {
     }
     // 2.3.1: اگر فعال‌سازی قبلی به خاطر کمبود حافظه نصفه ماند (settings/کرون/جدول)،
     // همین‌جا در «اولین ریکوئست سبک» کاملش کن. بدون این، افزونه فعال ولی ناقص می‌ماند.
+
     add_action('init', function () {
         $act = get_option('apex_omega_activate_pending', []);
         if (!is_array($act) || empty($act['steps'])) return;
-        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) return;
         $left = (array) $act['steps'];
+        // 2.3.4: قبلاً اینجا «اگر حافظه تنگ است، هیچ‌کدام از کارهای عقب‌افتاده را
+        // انجام نده» بود — ولی روی این هاست memory_tight همیشه true است
+        // (چون سابقهٔ Fatal حافظه در ۳۰ دقیقه وجود دارد). نتیجه: زمان‌بندی
+        // برای همیشه «به تعویق افتاد» و هیچ‌وقت ثبت نمی‌شد.
+        // حالا: کارهای سبک (کرون/تنظیمات/دسترسی) همیشه انجام می‌شوند و فقط
+        // ساخت جداول (سنگین) منتظر جا می‌ماند.
+        $__tight = function_exists('apex_omega_memory_tight') && apex_omega_memory_tight();
         // 2.3.1: قبل از تلاش، جا را بسنج. اگر برای dbDelta جا نیست، همین حالا
         // تلاش نکن (همان خطای مهمی است که می‌خواهیم حذف شود) — در ریکوئست بعدی
         // که حافظه آزاد شد انجام می‌شود. کرون و تنظیمات سبک‌اند و همیشه انجام می‌شوند.
         $can_db = true;
-        if (in_array('db', $left, true) && class_exists('\\ApexOmega\\Core\\Trace')) {
-            $free = \ApexOmega\Core\Trace::memory_headroom_mb(512);
-            $can_db = ($free < 0) || ($free >= 160); // dbDelta هفت جدول = حداقل ~۱۶۰MB جا
+        if (in_array('db', $left, true)) {
+            if ($__tight) {
+                $can_db = false;   // حالت تنگ: ساخت جدول را عقب بینداز
+            } elseif (class_exists('\\ApexOmega\\Core\\Trace')) {
+                $free = \ApexOmega\Core\Trace::memory_headroom_mb(512);
+                $can_db = ($free < 0) || ($free >= 160); // dbDelta هفت جدول = حداقل ~۱۶۰MB جا
+            }
         }
         if (in_array('db', $left, true) && !$can_db) {
             apex_omega_boot_log('activate: db still waiting for headroom');
@@ -645,7 +759,13 @@ add_action('plugins_loaded', function () {
             try { \ApexOmega\Core\Database::create_tables(); $left = array_values(array_diff($left, ['db'])); } catch (\Throwable $e) {}
         }
         if (in_array('cron', $left, true) && class_exists('\\ApexOmega\\Core\\Scheduler')) {
-            try { \ApexOmega\Core\Scheduler::ensure_cron(); $left = array_values(array_diff($left, ['cron'])); } catch (\Throwable $e) {}
+            // 2.3.4: فقط وقتی «انجام شد» علامت بزن که واقعاً زمان‌بندی شده باشد.
+            // قبلاً اگر ensure_cron بی‌صدا شکست می‌خورد، گام از لیست حذف می‌شد
+            // و دیگر هیچ‌وقت دوباره تلاش نمی‌شد.
+            try {
+                \ApexOmega\Core\Scheduler::ensure_cron();
+                if (wp_next_scheduled('apex_omega_tick')) $left = array_values(array_diff($left, ['cron']));
+            } catch (\Throwable $e) {}
         }
         if (in_array('settings', $left, true)) {
             if (!get_option('apex_omega_settings')) add_option('apex_omega_settings', ['db_version' => \ApexOmega\Core\Database::VERSION]);

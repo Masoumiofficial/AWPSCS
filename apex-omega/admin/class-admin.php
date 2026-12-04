@@ -68,13 +68,10 @@ class Admin {
     public function render_diag_key_notice(): void {
         if (!current_user_can('manage_options')) return;
         if (get_option('apex_omega_diag_notice_off')) return;
-        $key = (string) get_option('apex_omega_diag_key', '');
-        if ($key === '') {
-            // کلید ثابت و تصادفی — فقط برای همین سایت
-            $key = substr(hash('sha256', (defined('AUTH_SALT') ? AUTH_SALT : 'apex') . home_url('/') . wp_generate_password(24, false)), 0, 24);
-            update_option('apex_omega_diag_key', $key, false);
-        }
-        $url = home_url('/?apex_diag=' . $key);
+        // 2.3.4: یک منبع حقیقت (apex_omega_diag_key) تا نوتیس، دکمه و خود صفحه یکی باشند
+        $key = function_exists('apex_omega_diag_key') ? apex_omega_diag_key() : (string) get_option('apex_omega_diag_key', '');
+        if ($key === '') return;
+        $url = function_exists('apex_omega_diag_url') ? apex_omega_diag_url() : home_url('/?apex_diag=' . rawurlencode($key));
         echo '<div class="notice notice-info"><p><strong>APEX Ω — لینک تشخیص:</strong> ';
         echo '<a href="' . esc_url($url) . '" target="_blank" rel="noopener">' . esc_html($url) . '</a>';
         echo '<br><small>' . esc_html('این لینک وضعیت حافظه، لاگ‌ها و «کدام گزینه/جدول بزرگ است» را نشان می‌دهد. فقط برای مدیر سایت است.') . '</small>';

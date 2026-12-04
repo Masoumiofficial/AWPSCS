@@ -101,8 +101,14 @@ class Ajax {
             wp_send_json_error(['message' => 'نشانه امنیتی نامعتبر (nonce) — صفحه را رفرش کنید.'], 403);
         }
 
+        // 2.3.4: «راه فرار» نباید پشت همان قفلی باشد که می‌خواهد بازش کند.
+        // دو اکشن زیر قفل را برمی‌دارند و خودشان سبک‌اند؛ در 2.3.3 هر دو در
+        // HEAVY_ACTIONS بودند و روی این هاست همیشه 429 برمی‌گرداندند — یعنی
+        // دکمهٔ «ترمیم و اجرای فوری» و تیک دستی هرگز کار نمی‌کرد.
+        $__gate_escapes = ['apex_run_tick', 'apex_cron_fix', 'apex_diag_ping'];
         // 2.2.36: اگر قفل «عملیات سنگین» فعال است، صریح بگو — به‌جای صفحهٔ خطا
-        if (in_array($action, self::HEAVY_ACTIONS, true) && function_exists('apex_omega_heavy_allowed') && !apex_omega_heavy_allowed()) {
+        if (!in_array($action, $__gate_escapes, true)
+            && in_array($action, self::HEAVY_ACTIONS, true) && function_exists('apex_omega_heavy_allowed') && !apex_omega_heavy_allowed()) {
             wp_send_json_error([
                 'message' => 'به دلیل چند خطای حافظه، عملیات سنگین موقتاً قفل شده است. '
                     . number_format_i18n((int) ceil(apex_omega_heavy_block_seconds() / 60)) . ' دقیقه دیگر دوباره تلاش کن. '

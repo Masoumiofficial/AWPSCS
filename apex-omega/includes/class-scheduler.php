@@ -576,8 +576,11 @@ class Scheduler {
             return; // یک اجرا همین حالا در جریان است
         }
         if ($light) {
+            // 2.3.4: در حالت سبک، تیک هر ۵ دقیقه (همان بازهٔ کرون) اجرا می‌شود،
+            // ولی سهمیهٔ برنامه‌هایش کوچک است. قبلاً ۳۰ دقیقه بود و با کرون
+            // واقعی، آمار در عمل یک بار در ساعت حرکت می‌کرد.
             $last = (int) get_option('apex_omega_light_tick_ts', 0);
-            if ((time() - $last) < 1800) {
+            if ((time() - $last) < 280) {
                 Database::release_lock('apex_omega_tick');
                 return;
             }
@@ -613,6 +616,25 @@ class Scheduler {
             if ($rows && !$light) {
                 foreach ($rows as $schedule) {
                     self::execute_schedule($schedule);
+                }
+            } elseif ($rows && $light) {
+                // 2.3.4: در «حالت سبک» برنامه‌های آمار (که تنها کاری هستند که کاربر
+                // واقعاً می‌خواهد ببیند) با یک سهمیهٔ کوچک اجرا می‌شوند؛ نه صفر.
+                // قبلاً همه متوقف بودند و پیام «آخرین اجرا ۶۰۰ دقیقه پیش» ثابت می‌ماند.
+                // سقف: ۵ برنامه در هر تیک ۳۰ دقیقه‌ای، و فقط اگر حافظه گرم نباشد.
+                $__quota = (int) apply_filters('apex_omega_light_schedule_quota', 5);
+                $__done = 0;
+                foreach ($rows as $__row) {
+                    if ($__done >= $__quota) break;
+                    if (self::memory_hot_now()) break;
+                    // محافظ: خطای یک برنامه نباید کل تیک (و صفحهٔ کرون) را بکشد
+                    try { self::execute_schedule($__row); } catch (\Throwable $__e) {
+                        error_log('[APEX Ω] light schedule error: ' . $__e->getMessage());
+                    }
+                    $__done++;
+                }
+                if ($__done > 0 && class_exists('\\ApexOmega\\Core\\Trace')) {
+                    \ApexOmega\Core\Trace::log('tick:light-schedules', ['ran' => $__done, 'quota' => $__quota]);
                 }
             }
             // 2.3.0: بین موتورها هم حافظه بررسی می‌شود — اگر موتور اول حافظه را پر کرد،
@@ -795,9 +817,10 @@ class Scheduler {
      */
     public static function execute_schedule(array $schedule): void {
         global $wpdb;
-        // 2.2.37: «حالت سبک» اجرای برنامه‌های زمان‌بندی‌شده را در کرون متوقف می‌کند
-        // (گران‌ترین مسیر: نوشتن views/امتیاز + تاریخچه + لاگ ماتا).
-        if (function_exists('apex_omega_light_mode') && apex_omega_light_mode()) return;
+        // 2.3.4: «حالت سبک» دیگر برنامه‌ها را کامل متوقف نمی‌کند؛ تیک فقط سهمیهٔ
+        // کوچکی می‌دهد (۵ برنامه در هر ۳۰ دقیقه). اگر اینجا هم return می‌کردیم،
+        // آن سهمیه هیچ‌وقت اجرا نمی‌شد — همان چیزی که «آمار عوض نمی‌شود» را می‌ساخت.
+        // برای جلوگیری از بازگشت مشکل، هر برنامه در try/catch تیک اجرا می‌شود.
         $table = Database::table_schedules();
         $id = (int) $schedule['id'];
         $post_id = (int) $schedule['post_id'];
