@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.3.5
+ * Version:           2.3.6
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 }
 
 
-define('APEX_OMEGA_VERSION', '2.3.5');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.3.6');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -621,6 +621,7 @@ if (!empty($_GET['apex_action'])) {
             $__out('  ' . ($__r['id'] ?? '?') . "\t" . round(((int) $__r['bytes']) / 1048576, 2) . 'MB' . "\t" . substr((string) ($__r['name'] ?? ''), 0, 80));
         }
         $__out('');
+        $__out('tip: AI settings option bloated? use: ?apex_action=ai_reset&key=...');
         $__out('tip: after you find the rows, remove them with:');
         $__out('  ?apex_action=pick&drop=<id>,<id>&key=...');
         exit;
@@ -693,8 +694,43 @@ if (!empty($_GET['apex_action'])) {
         exit;
     }
 
+    // ── ۳) نجات AI: حذف آپشن متورم بدون خواندن مقدارش ────────────────────
+    //
+    // 2.3.6 — برای همان ردیف ۱۱۲ مگابایتی `apex_omega_ai_settings`.
+    // این اکشن هرگز مقدار را SELECT نمی‌کند (فقط LENGTH)، پس حتی روی
+    // ردیف ۱۱۲MB هم بدون مصرف حافظه اجرا می‌شود. کلید API از تنظیمات
+    // سایت/ثابت خوانده نمی‌شود؛ کاربر باید بعداً کلید را دوباره وارد کند.
+    if ($__act === 'ai_reset') {
+        global $wpdb;
+        $__name = 'apex_omega_ai_settings';
+        $__b = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT LENGTH(option_value) FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $__name
+        ));
+        $__out('option=' . $__name . ' | size=' . round($__b / 1048576, 2) . 'MB');
+        if ($__b === 0) { $__out('nothing to do (option absent or empty)'); exit; }
+        // نسخهٔ پشتیبان فقط برای ردیف‌های کوچک؛ برای ردیف متورم، متادیتا
+        $__dir = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : __DIR__;
+        $__bak = rtrim($__dir, '/\\') . '/apex-omega-ai-settings-' . gmdate('Ymd-His') . '.bak';
+        if ($__b <= 262144) {
+            $__val = (string) $wpdb->get_var($wpdb->prepare(
+                "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $__name
+            ));
+            @file_put_contents($__bak, $__val);
+            $__out('backup: ' . $__bak . ' (' . strlen($__val) . ' bytes)');
+        } else {
+            @file_put_contents($__bak, 'apex_omega_ai_settings was ' . $__b . ' bytes; not backed up (too large to read safely).\n');
+            $__out('backup: metadata only (' . $__b . ' bytes too large to read) -> ' . $__bak);
+        }
+        $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name = %s", $__name));
+        $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name = %s", '_transient_timeout_apex_omega_ai_opt_oversize_logged'));
+        if (function_exists('wp_cache_flush')) wp_cache_flush();
+        $__out('deleted. AI key must be re-entered once in APEX Ω settings.');
+        $__out('then reload /wp-admin/ and check: ?apex_action=rows&table=wp_options&key=...');
+        exit;
+    }
+
     $__out('unknown action: ' . $__act);
-    $__out('available: rows, pick');
+    $__out('available: rows, pick, ai_reset');
     exit;
 }
 

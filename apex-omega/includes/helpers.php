@@ -154,6 +154,37 @@ if (!function_exists('apex_omega_format_number_fa')) {
 
 if (!function_exists('apex_omega_encrypt')) {
     // WordPress API key encryption — uses OpenSSL AES-256-CBC with hex encoding
+    /**
+     * 2.3.6 — آیا این مقدار از قبل رمز شده است؟
+     *
+     * ریشهٔ باگ Fatal: نگهبان مهاجرت در admin_init فقط `enc1:` و `b64:` را
+     * می‌شناخت، نه `enc2:` (فرمت جاری!). نتیجه: مقدار رمزشدهٔ درست، در هر
+     * بازدید ادمین «رمزنشده» تشخیص داده می‌شد و دوباره رمز می‌شد. چون
+     * apex_omega_encrypt خروجی را bin2hex می‌کند، هر پاس **دو برابر** می‌شود:
+     *   1MB → 1.9MB → 3.8MB → 7.6MB → … → 112MB → 224MB → Fatal.
+     * این تابع تنها منبع حقیقت است؛ هیچ‌جا لیست دستی از پیشوندها ننویسید.
+     */
+    function apex_omega_is_encrypted(string $v): bool {
+        foreach (['enc2:', 'enc1:', 'b64:'] as $p) {
+            if (strpos($v, $p) === 0) return true;
+        }
+        return false;
+    }
+}
+
+if (!function_exists('apex_omega_option_bytes')) {
+    /** اندازهٔ یک آپشن **بدون خواندن خودِ مقدار** — با LENGTH() در دیتابیس. */
+    function apex_omega_option_bytes(string $name): int {
+        global $wpdb;
+        if (!is_object($wpdb) || empty($wpdb->options)) return 0;
+        $n = $wpdb->get_var($wpdb->prepare(
+            "SELECT LENGTH(option_value) FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $name
+        ));
+        return (int) $n;
+    }
+}
+
+if (!function_exists('apex_omega_encrypt')) {
     function apex_omega_encrypt(string $plaintext): string {
         if ($plaintext === '') return '';
         // 2.2.38: اگر openssl در دسترس نباشد، کلید را «گم» نکن — با base64 ذخیره کن

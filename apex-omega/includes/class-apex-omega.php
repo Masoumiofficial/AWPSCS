@@ -37,12 +37,39 @@ class Plugin {
             if ((int) get_transient('apex_omega_schema_check_lock')) return;
             set_transient('apex_omega_schema_check_lock', 1, 300);
 
-            // مهاجرت کلید AI فقط یک‌بار (این بخش سبک است و همیشه اجرا می‌شود)
-            $ai_opt = get_option(\ApexOmega\Core\AI_Helper::OPTION_KEY, []);
-            if (is_array($ai_opt) && !empty($ai_opt['api_key'])
-                && strpos($ai_opt['api_key'], 'enc1:') !== 0 && strpos($ai_opt['api_key'], 'b64:') !== 0) {
-                $ai_opt['api_key'] = apex_omega_encrypt($ai_opt['api_key']);
-                update_option(\ApexOmega\Core\AI_Helper::OPTION_KEY, $ai_opt, false);
+            /**
+             * 2.3.6 — 🔴 ریشهٔ واقعی Fatal «۴۴۸ مگابایت» همین‌جا بود.
+             *
+             * سه باگ روی هم:
+             *  ۱) نگهبان فقط `enc1:` و `b64:` را می‌شناخت، نه `enc2:` که فرمت
+             *     جاری است → مقدار سالم «رمزنشده» دیده می‌شد.
+             *  ۲) `apex_omega_encrypt` خروجی را `bin2hex` می‌کند → هر پاس دو برابر.
+             *  ۳) تابع بی‌قید روی هر بازدید ادمین اجرا می‌شد → رشد نمایی:
+             *     1MB → 1.9 → 3.8 → 7.6 → … → 112MB (که در گزارش دیدید).
+             *
+             * اصلاح: پیشوند با یک تابع مشترک بررسی می‌شود (نه لیست دستی)، هرگز
+             * مقدار بزرگ رمز نمی‌شود، و اگر اندازهٔ آپشن از سقف رد شود فقط
+             * *گزارش* می‌شود — نه رمزگذاری مجدد.
+             */
+            $__ai_key = (string) \ApexOmega\Core\AI_Helper::OPTION_KEY;
+            $__ai_bytes = function_exists('apex_omega_option_bytes') ? apex_omega_option_bytes($__ai_key) : 0;
+            $__ai_cap = 262144; // 256KB: یک کلید API هرگز این‌قدر نیست
+            if ($__ai_bytes > $__ai_cap) {
+                // مقدار خراب/متورم — دست نزن، فقط یک‌بار در لاگ بنویس تا دوباره
+                // خوانده و دوباره‌سازی نشود.
+                if (!(int) get_transient('apex_omega_ai_opt_oversize_logged')) {
+                    set_transient('apex_omega_ai_opt_oversize_logged', 1, 3600);
+                    apex_omega_boot_log('AI settings option is ' . round($__ai_bytes / 1048576, 1) . 'MB — NOT re-encrypting (2.3.6 guard). Fix via ?apex_action=ai_reset');
+                }
+            } else {
+                // مهاجرت کلید AI فقط اگر واقعاً رمز نشده باشد
+                $ai_opt = get_option(\ApexOmega\Core\AI_Helper::OPTION_KEY, []);
+                if (is_array($ai_opt) && !empty($ai_opt['api_key'])
+                    && function_exists('apex_omega_is_encrypted')
+                    && !apex_omega_is_encrypted((string) $ai_opt['api_key'])) {
+                    $ai_opt['api_key'] = apex_omega_encrypt($ai_opt['api_key']);
+                    update_option(\ApexOmega\Core\AI_Helper::OPTION_KEY, $ai_opt, false);
+                }
             }
 
             // اگر schema قبلاً ساخته و ثبت شده، هیچ کوئری‌ای لازم نیست
