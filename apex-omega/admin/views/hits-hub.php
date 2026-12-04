@@ -11,7 +11,7 @@ $filter_term = isset($_GET['artist_term']) ? (int)$_GET['artist_term'] : 0;
 $search_q = isset($_GET['s']) ? sanitize_text_field($_GET['s']) : '';
 $source = isset($_GET['source']) ? sanitize_text_field($_GET['source']) : 'all'; // all|manual|auto
 $paged = isset($_GET['paged']) ? max(1, (int)$_GET['paged']) : 1;
-$per_page = 60;
+$per_page = (function_exists('apex_omega_light_mode') && apex_omega_light_mode()) || (function_exists('apex_omega_heavy_allowed') && !apex_omega_heavy_allowed()) ? 20 : 60;
 $args = [
     'post_type' => 'post',
     'post_status' => 'publish',
@@ -29,6 +29,8 @@ if ($source === 'manual') {
     // فقط دسته منتخب — via tax_query for selected-works
     $args['tax_query'] = isset($args['tax_query']) ? array_merge($args['tax_query'], [['taxonomy'=>'category','field'=>'slug','terms'=>\ApexOmega\Core\ArtistManager::SELECTED_WORKS_SLUG]]) : [['taxonomy'=>'category','field'=>'slug','terms'=>\ApexOmega\Core\ArtistManager::SELECTED_WORKS_SLUG]];
 }
+// 2.2.35: صفحه‌های سنگین پیشخوان هم سقف حافظه می‌گیرند
+if (class_exists('\\ApexOmega\\Core\\Trace')) \ApexOmega\Core\Trace::raise_memory(512);
 $q = new WP_Query($args);
 $total_found = (int)$q->found_posts;
 $total_pages = (int)$q->max_num_pages;
@@ -93,7 +95,7 @@ $comment_total_site = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comment
       <span id="apex-premium-result" class="apex-pill" style="display:none"></span>
     </div>
     <div id="apex-premium-detail" style="margin-top:10px;display:none;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:10px;font-size:13px"></div>
-    <div class="apex-help" style="margin-top:8px">اگر آهنگی قبلا پرمیوم بود، رد می‌شود (محافظ کاهش جلوی پایین آمدن را می‌گیرد — فقط <?php echo esc_html($auto_count ? round($auto_count/$total_site*100,1):0); ?>٪ کل سایت). تاریخچه و Snapshot برای Undo ثبت می‌شود.</div>
+    <div class="apex-help" style="margin-top:8px">اگر آهنگی قبلا پرمیوم بود، رد می‌شود (محافظ کاهش جلوی پایین آمدن را می‌گیرد — فقط <?php echo esc_html($auto_count && $total_site ? round($auto_count/max(1,$total_site)*100,1):0); ?>٪ کل سایت). تاریخچه و Snapshot برای Undo ثبت می‌شود.</div>
   </div>
 
   <div class="apex-glass-card" style="border-top:3px solid #06b6d4;background:linear-gradient(135deg,#f0fdfa 0%,#ecfdf5 100%)">
@@ -164,6 +166,17 @@ $comment_total_site = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comment
     </form>
   </div>
 
+  <?php
+  // 2.2.34: شمارش کامنت برای همهٔ ردیف‌های همین صفحه در «یک» کوئری
+  // (قبلاً برای هر ردیف یک COUNT جدا اجرا می‌شد — روی ۶۰ ردیف یعنی ۶۰ کوئری).
+  $page_comment_map = [];
+  if (!empty($q->posts)) {
+      $page_ids = array_map(function ($p) { return (int) $p->ID; }, $q->posts);
+      $in_page = implode(',', $page_ids);
+      $pc_rows = $wpdb->get_results("SELECT comment_post_ID, COUNT(*) AS c FROM {$wpdb->comments} WHERE comment_approved='1' AND comment_post_ID IN ($in_page) GROUP BY comment_post_ID", ARRAY_A) ?: [];
+      foreach ($pc_rows as $pcr) $page_comment_map[(int) $pcr['comment_post_ID']] = (int) $pcr['c'];
+  }
+  ?>
   <div class="apex-glass-card" style="padding:0;overflow:hidden">
     <div style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:1px solid #eef2f7;background:rgba(248,250,252,.6)">
       <strong style="font-size:13px">لیست آهنگ‌ها — تیک دستی</strong>
@@ -188,7 +201,7 @@ $comment_total_site = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comment
             <td><span class="apex-pill"><?php echo esc_html($w); ?></span></td>
             <td><?php echo $badge; ?></td>
             <td><?php echo $views ? esc_html(number_format_i18n($views)) : '—'; ?></td>
-            <td><?php $ccount = $comment_map_selected[$pid] ?? (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->comments} WHERE comment_post_ID=%d AND comment_approved='1'", $pid)); if ($ccount===0) echo '<span style="color:#dc2626;font-weight:800;background:#fee2e2;border:1px solid #fecaca;border-radius:999px;padding:2px 8px">0</span>'; elseif ($ccount<=5) echo '<span style="background:#fef3c7;border:1px solid #fde68a;border-radius:999px;padding:2px 8px">'.esc_html(number_format_i18n($ccount)).'</span>'; else echo '<span style="background:#dcfce7;border:1px solid #86efac;border-radius:999px;padding:2px 8px;font-weight:700">'.esc_html(number_format_i18n($ccount)).'</span>'; ?></td>
+            <td><?php $ccount = $page_comment_map[$pid] ?? ($comment_map_selected[$pid] ?? 0); if ($ccount===0) echo '<span style="color:#dc2626;font-weight:800;background:#fee2e2;border:1px solid #fecaca;border-radius:999px;padding:2px 8px">0</span>'; elseif ($ccount<=5) echo '<span style="background:#fef3c7;border:1px solid #fde68a;border-radius:999px;padding:2px 8px">'.esc_html(number_format_i18n($ccount)).'</span>'; else echo '<span style="background:#dcfce7;border:1px solid #86efac;border-radius:999px;padding:2px 8px;font-weight:700">'.esc_html(number_format_i18n($ccount)).'</span>'; ?></td>
           </tr>
           <?php endwhile; wp_reset_postdata(); else: ?>
           <tr><td colspan="7" style="text-align:center;color:#64748b;padding:24px">موردی یافت نشد.</td></tr>
@@ -312,7 +325,12 @@ $comment_total_site = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comment
         html+='<div style="margin-top:8px;color:#065f46">✅ شناسه: '+(d.execution_id||'')+' — کامنت‌ها طبیعی (عالییییی، اهنگ، ❤️) و ضدتکرار</div>';
         detailEl.innerHTML=html;
       }
-      if(j.success) setTimeout(()=>location.reload(),2800);
+      if(!j.success){
+        // پیام خطای واقعی از سرور را نشان بده (نه reload کورکورانه)
+        if(detailEl){ detailEl.style.display='block'; detailEl.innerHTML='<pre style="white-space:pre-wrap;color:#991b1b;font-size:12px">'+(j.data&&(j.data.message||j.data.msg)||JSON.stringify(j.data||j).slice(0,600))+'</pre>'; }
+      } else if((j.data.applied_comments||0) > 0){
+        setTimeout(()=>location.reload(),2800);
+      }
     }).catch(e=>{ if(resEl){ resEl.style.display='inline-flex'; resEl.textContent='خطا: '+e; resEl.style.background='#fee2e2'; }}).finally(()=>{btn.disabled=false; btn.textContent=o;});
   });
   document.getElementById('apex-comments-stats-refresh')?.addEventListener('click',function(){

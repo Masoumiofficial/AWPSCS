@@ -4,6 +4,9 @@ namespace ApexOmega\Core;
 if (!defined('ABSPATH')) exit;
 
 class Database {
+
+    /** @var array<string,string> قفل‌هایی که همین ریکوئست گرفته است (کلید => owner) */
+    private static $held_owners = [];
     const VERSION = '2.1.9'; // 2.1.3: کامنت 100% طبیعی رز موزیک + پراکندگی بازدید وزن 95
     public static function table_history(): string {
         global $wpdb;
@@ -49,6 +52,27 @@ class Database {
 
     public static function create_tables(): void {
         global $wpdb;
+        /**
+         * 2.3.1 — «قبل از ساختن، جا را بسنج».
+         *
+         * activation-smoke نشان داد موقع فعال‌سازی، dbDelta هفت جدول را یکی‌یکی
+         * می‌سازد و روی هاستی که خودش با ۸۲MB مصرف و Fatal حافظه دست‌وپنجه نرم
+         * می‌کند همین کار می‌تواند آخرین نی باشد. اگر جا نداریم، جداول ساخته
+         * نمی‌شوند ولی افزونه هم نمی‌میرد: یک گزینه ثبت می‌شود و در اولین
+         * ریکوئستی که جا داشت یا با یک کلیک از پیشخوان، دوباره تلاش می‌شود.
+         */
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) {
+            update_option('apex_omega_db_pending', time(), false);
+            if (class_exists('\\ApexOmega\\Core\\Trace')) {
+                \ApexOmega\Core\Trace::file_append_raw(sprintf(
+                    "[%s] DB: create_tables deferred (memory tight, used=%sMB limit=%sMB)\n",
+                    gmdate('Y-m-d H:i:s'),
+                    round(memory_get_usage(true) / 1048576),
+                    function_exists('apex_omega_memory_limit_mb') ? apex_omega_memory_limit_mb() : -1
+                ));
+            }
+            return;
+        }
         $charset = $wpdb->get_charset_collate();
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
@@ -74,6 +98,7 @@ class Database {
             KEY field_type (field_type),
             KEY source (source),
             KEY created_at_gmt (created_at_gmt),
+            KEY post_time (post_id, created_at_gmt),
             KEY schedule_id (schedule_id)
         ) $charset;";
 
@@ -178,6 +203,42 @@ class Database {
         dbDelta($sql4);
 
         update_option('apex_omega_db_version', self::VERSION);
+        delete_option('apex_omega_db_pending');
+
+        self::ensure_indexes();
+    }
+
+    /**
+     * 2.3.5 — ایندکس‌های لازم برای کوئری‌های داغ، به‌صورت idempotent.
+     *
+     * چرا جدا از dbDelta: dbDelta روی جداول موجود، ایندکس تازه را همیشه
+     * اضافه نمی‌کند و اجرای دوبارهٔ CREATE TABLE ریسک دارد. اینجا فقط
+     * «اگر نبود» اضافه می‌شود، با ALTER TABLE ADD INDEX (بی‌خطر و سریع).
+     *
+     * شاهد: صفحهٔ تاریخچهٔ یک پست این کوئری را می‌زند:
+     *   WHERE post_id = ? ORDER BY created_at_gmt DESC LIMIT 50
+     * با ایندکس‌های جدا (post_id) و (created_at_gmt)، MySQL باید هر دو را
+     * ترکیب/مرتب کند. ایندکس مرکب (post_id, created_at_gmt) هر دو کار را
+     * با یک رنج می‌دهد. روی جدول تاریخچهٔ چند صد هزار ردیفی این تفاوت
+     * بین «چند میلی‌ثانیه» و «چند مگابایت sort buffer» است.
+     */
+    public static function ensure_indexes(): void {
+        global $wpdb;
+        $h = self::table_history();
+        if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $h)) !== $h) return;
+
+        $have = $wpdb->get_results("SHOW INDEX FROM `$h`", ARRAY_A) ?: [];
+        $exists = false;
+        foreach ($have as $idx) {
+            if (($idx['Key_name'] ?? '') === 'post_time') { $exists = true; break; }
+        }
+        if (!$exists) {
+            // BIGINT + DATETIME — روی جدول بزرگ کمی طول می‌کشد ولی قفل کامل نمی‌دهد
+            $ok = $wpdb->query("ALTER TABLE `$h` ADD INDEX post_time (post_id, created_at_gmt)");
+            if (function_exists('apex_omega_boot_log')) {
+                apex_omega_boot_log('DB: index post_time ' . ($ok === false ? 'FAILED: ' . $wpdb->last_error : 'created'));
+            }
+        }
     }
 
     public static function drop_tables(bool $force = false): void {
@@ -207,33 +268,108 @@ class Database {
         $expires = get_date_from_gmt($expires_gmt, 'Y-m-d H:i:s');
         $owner = apex_omega_generate_uuid();
 
-        // پاکسازی قفل‌های منقضی
+        // 2.3.5: پاکسازی قفل‌های منقضی قبل از درج — لازم است، ولی نباید قفل
+        // *همین کلید* را پاک کند اگر هنوز معتبر است (شرط expires < now_k این را تضمین می‌کند).
         $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE expires_at_gmt < %s", $now_gmt));
 
-        // تلاش برای درج — 1.9.4 JOB-02: INSERT IGNORE برای جلوگیری از race دو process همزمان (خطای PK را سایلنت کن)
-        $result = $wpdb->query($wpdb->prepare(
+        // اگر جدول قفل‌ها ساخته نشده باشد (مهاجرت نیمه‌کاره)، قفل را با transient بگیر
+        if ($wpdb->get_var("SHOW TABLES LIKE '$table'") !== $table) {
+            $tkey = 'apex_lock_' . md5($key);
+            if (get_transient($tkey)) return false;
+            set_transient($tkey, $owner, $ttl_seconds);
+            return true;
+        }
+
+        /**
+         * 2.3.5 — ریشهٔ واقعی قفل تکراری (با تست دو Worker بازتولید شد).
+         *
+         * transient «مالک قفل» در دیتابیس ذخیره می‌شود و بین همهٔ ریکوئست‌ها
+         * مشترک است. Worker دوم، مالک قبلی را می‌دید و در گرفتن قفل رد
+         * می‌شد، *ولی* بعد از آن continue می‌کرد و در نهایت release_lock را
+         * صدا می‌زد؛ release_lock هم چون transient را «مالک» می‌دید، قفل
+         * Worker اول را پاک می‌کرد. نتیجه: هر دو هم‌زمان اجرا می‌شدند.
+         *
+         * اصلاح: مالکیت واقعی از روی ستون `owner` خودِ ردیف خوانده می‌شود،
+         * نه از transient مشترک.
+         */
+        $row_owner = (string) $wpdb->get_var($wpdb->prepare(
+            "SELECT owner FROM $table WHERE lock_key = %s", $key
+        ));
+        if ($row_owner !== '' && $row_owner !== $owner && self::lock_row_live($key, $now_gmt)) {
+            return false; // واقعاً در اختیار کس دیگری است
+        }
+
+        /**
+         * 2.3.5 — باگ واقعی در قفل هم‌زمانی.
+         *
+         * `INSERT IGNORE` وقتی ردیف از قبل هست، ۰ برمی‌گرداند و وقتی واقعاً
+         * درج می‌شود ۱. کد قبلی `if ($result)` را چک می‌کرد — یعنی درج
+         * موفق «قفل گرفته شد» و درج تکراری «قفل گرفته نشد»؛ که درست است
+         * فقط تا وقتی که ۰ و false را یکی نگیریم. ولی چون مای‌اس‌کیوال برای
+         * INSERT IGNORE مقدار 0 (نه false) برمی‌گرداند، `0 == false` است و
+         * رفتار به شانس وابسته می‌شد. الان صریحاً `$wpdb->rows_affected`
+         * بررسی می‌شود: فقط اگر یک ردیف واقعاً درج شده باشد، قفل مال ماست.
+         */
+        $wpdb->query($wpdb->prepare(
             "INSERT IGNORE INTO $table (lock_key, locked_at, locked_at_gmt, expires_at, expires_at_gmt, owner) VALUES (%s,%s,%s,%s,%s,%s)",
             $key, $now, $now_gmt, $expires, $expires_gmt, $owner
         ));
 
-        if ($result) {
-            // ذخیره مالک برای رها سازی امن
+        if ((int) $wpdb->rows_affected === 1) {
+            // مالکیت را در همین ریکوئست نگه می‌داریم؛ transient فقط آینهٔ
+            // کمکی برای ریکوئست‌های دیگر است و مبنای release نیست.
+            self::$held_owners[$key] = $owner;
+            set_transient('apex_lock_' . md5($key), $owner, $ttl_seconds);
+            return true;
+        }
+
+        // اگر ردیف از قبل بود ولی منقضی شده (race بین DELETE بالا و این درج)،
+        // با یک UPDATE شرطی «قفل منقضی» را تصاحب کن — این هم اتمیک است.
+        $taken = (int) $wpdb->query($wpdb->prepare(
+            "UPDATE $table SET locked_at=%s, locked_at_gmt=%s, expires_at=%s, expires_at_gmt=%s, owner=%s
+             WHERE lock_key=%s AND expires_at_gmt < %s",
+            $now, $now_gmt, $expires, $expires_gmt, $owner, $key, $now_gmt
+        ));
+        if ($taken === 1) {
             set_transient('apex_lock_' . md5($key), $owner, $ttl_seconds);
             return true;
         }
         return false;
     }
 
+    /** آیا ردیف قفل این کلید هنوز منقضی نشده است؟ */
+    private static function lock_row_live(string $key, string $now_gmt): bool {
+        global $wpdb;
+        $table = self::table_locks();
+        $exp = (string) $wpdb->get_var($wpdb->prepare(
+            "SELECT expires_at_gmt FROM $table WHERE lock_key = %s", $key
+        ));
+        return $exp !== '' && $exp >= $now_gmt;
+    }
+
     public static function release_lock(string $key): void {
         global $wpdb;
         $table = self::table_locks();
-        $owner = get_transient('apex_lock_' . md5($key));
-        if ($owner) {
-            $wpdb->delete($table, ['lock_key' => $key, 'owner' => $owner]);
-            delete_transient('apex_lock_' . md5($key));
-        } else {
-            // fallback: حذف بدون بررسی مالک اگر منقضی شده
-            $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE lock_key = %s", $key));
+        $tkey  = 'apex_lock_' . md5($key);
+
+        // 2.3.5: تنها کسی اجازهٔ آزادکردن دارد که در *همین ریکوئست* قفل را
+        // گرفته باشد. قبلاً مالک از transient مشترک خوانده می‌شد و ریکوئستی
+        // که قفل را نگرفته بود می‌توانست قفل Worker دیگر را پاک کند.
+        $owner = self::$held_owners[$key] ?? '';
+        if ($owner === '') {
+            return;
+        }
+        unset(self::$held_owners[$key]);
+
+        if ($wpdb->get_var("SHOW TABLES LIKE '$table'") !== $table) {
+            delete_transient($tkey); // قفل transient (جدول ساخته نشده)
+            return;
+        }
+
+        $wpdb->delete($table, ['lock_key' => $key, 'owner' => $owner]);
+        // transient را فقط اگر واقعاً مال ما بود پاک کن
+        if ((string) get_transient($tkey) === $owner) {
+            delete_transient($tkey);
         }
     }
 

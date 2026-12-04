@@ -89,6 +89,8 @@ class AutoWatch {
         $min_views = (int)$s['min_views'];
         $max_views = (int)$s['max_views'];
         $batch = (int)$s['batch'];
+        // اجرای فوری: دستهٔ بزرگ‌تر تا کاربر واقعاً اثر ببیند (سقف امن ۱۲۰)
+        $batch = max(1, min(120, (int) apply_filters('apex_omega_autowatch_batch', $batch)));
         $recent_days = (int)$s['only_recent_days'];
         $cooldown = (int)$s['cooldown_hours'] * HOUR_IN_SECONDS;
 
@@ -120,7 +122,34 @@ class AutoWatch {
         ";
         $cooldown_cutoff = gmdate('Y-m-d H:i:s', time() - $cooldown);
         $rows = $wpdb->get_results($wpdb->prepare($sql, $threshold, $cooldown_cutoff, $batch), ARRAY_A);
-        if (empty($rows)) return;
+        // اگر در بازهٔ «تازه» چیزی نبود، پست‌های قدیمی‌ترِ زیر آستانه را هم پر کن
+        // (وگرنه آهنگ‌های قدیمی که روی عدد کم مانده‌اند هیچ‌وقت پر نمی‌شوند)
+        if (empty($rows) && $recent_days > 0) {
+            $sql_old = "
+                SELECT p.ID, p.post_title, p.post_date_gmt, COALESCE(CAST(pm.meta_value AS UNSIGNED), 0) as cur_views
+                FROM {$wpdb->posts} p
+                LEFT JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key='views'
+                WHERE p.post_type='post' AND p.post_status='publish'
+                AND (pm.meta_value IS NULL OR CAST(pm.meta_value AS UNSIGNED) < %d)
+                AND NOT EXISTS (
+                    SELECT 1 FROM {$wpdb->postmeta} pm2
+                    WHERE pm2.post_id = p.ID
+                    AND pm2.meta_key = '_apex_autowatch_last'
+                    AND pm2.meta_value >= %s
+                )
+                ORDER BY COALESCE(CAST(pm.meta_value AS UNSIGNED), 0) ASC, p.post_date_gmt DESC
+                LIMIT %d
+            ";
+            $rows = $wpdb->get_results($wpdb->prepare($sql_old, $threshold, $cooldown_cutoff, $batch), ARRAY_A);
+        }
+        if (empty($rows)) {
+            // ثبت دلیل خالی بودن صف — تا پنل بتواند بگوید «چرا بازدید نرفت بالا»
+            update_option('apex_omega_autowatch_last_run', [
+                'at' => current_time('mysql', true), 'done' => 0, 'candidates' => 0,
+                'reason' => 'no_candidates',
+            ], false);
+            return;
+        }
 
         $exec = apex_omega_generate_uuid();
         $user_id = 0; // سیستم
@@ -212,8 +241,11 @@ class AutoWatch {
             do_action('apex_omega_views_updated', $pid, $cur_views, $target_views, 'autowatch', $exec);
             $done++;
         }
-        if ($done > 0) {
-            update_option('apex_omega_autowatch_last_run', ['at'=>current_time('mysql', true),'done'=>$done,'exec'=>$exec], false);
+        {
+            update_option('apex_omega_autowatch_last_run', [
+                'at'=>current_time('mysql', true), 'done'=>$done, 'exec'=>$exec,
+                'candidates'=>count($rows), 'reason'=>$done > 0 ? '' : 'skipped_guards',
+            ], false);
             error_log("[APEX Ω] AutoWatch: {$done} posts boosted (threshold {$threshold})");
         }
     }

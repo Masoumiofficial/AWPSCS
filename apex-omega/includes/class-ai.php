@@ -11,23 +11,30 @@ class AI_Helper {
             'provider' => 'gapgpt', // gapgpt | openai | custom
             'api_key' => '',
             'model' => 'gpt-4o-mini',
-            'endpoint' => 'https://api.gapgpt.app/v1/chat/completions',
+            'endpoint' => 'https://api.gapgpt.ir/v1/chat/completions',
         ];
         $saved = get_option(self::OPTION_KEY, []);
         if (!is_array($saved)) $saved = [];
         $merged = wp_parse_args($saved, $defaults);
         // decrypt api_key if encrypted
         if (!empty($merged['api_key'])) {
-            $dec = apex_omega_decrypt($merged['api_key']);
-            // if decrypt returns same string but it was plain legacy, keep it
-            // detect new format: enc1: or b64:
-            if (strpos($merged['api_key'], 'enc1:') === 0 || strpos($merged['api_key'], 'b64:') === 0) {
-                $merged['api_key_raw'] = $merged['api_key'];
+            $stored = $merged['api_key'];
+            // اگر صفحه‌ای ماسک را ذخیره کرده باشد، به‌جای رمز، ماسک ذخیره شده است — که کلید را نابود می‌کند
+            $stored = preg_replace('/[^\x20-\x7E]/', '', (string) $stored);
+            // 2.2.37: فرمت جاری enc2: است (helpers). قبلاً فقط enc1:/b64: تشخیص داده می‌شد
+            // و کلید ذخیره‌شده با فرمت جدید هرگز رمزگشایی نمی‌شد.
+            $is_enc = (strpos($stored, 'enc2:') === 0) || (strpos($stored, 'enc1:') === 0) || (strpos($stored, 'b64:') === 0);
+            $dec = $is_enc ? apex_omega_decrypt($stored) : '';
+            if ($is_enc && $dec !== '') {
+                $merged['api_key_raw'] = $dec;
                 $merged['api_key'] = $dec;
             } else {
-                // legacy plain: keep as is, but also provide raw for display
-                $merged['api_key_raw'] = $merged['api_key'];
+                // legacy plain — همان‌طور بمان (ولی هرگز ماسک را کلید نگیر)
+                $merged['api_key_raw'] = $is_enc ? '' : $stored;
+                $merged['api_key'] = $is_enc ? '' : $stored;
             }
+            $merged['api_key_ok'] = ($merged['api_key'] !== '');
+            $merged['api_key_had'] = ($stored !== '');
             // masked for UI
             $merged['api_key_masked'] = $merged['api_key'] ? '••••••••' : '';
         } else {
@@ -37,34 +44,108 @@ class AI_Helper {
         return $merged;
     }
 
+    // آدرس قدیمی api.gapgpt.app از دسترس خارج شده → خودکار به api.gapgpt.ir مهاجرت کن
+    const ENDPOINT_DEFAULT = 'https://api.gapgpt.ir/v1/chat/completions';
+
+    public static function migrate_endpoint(): bool {
+        $opt = get_option(self::OPTION_KEY, []);
+        if (!is_array($opt) || empty($opt['endpoint'])) return false;
+        $ep = (string)$opt['endpoint'];
+        $legacy = (strpos($ep, 'api.gapgpt.app') !== false || strpos($ep, '://gapgpt.app') !== false);
+        if (!$legacy) return false;
+        $opt['endpoint'] = str_replace(['api.gapgpt.app', '://gapgpt.app'], ['api.gapgpt.ir', '://api.gapgpt.ir'], $ep);
+        update_option(self::OPTION_KEY, $opt, false);
+        error_log('[APEX Ω] AI endpoint migrated to ' . $opt['endpoint']);
+        return true;
+    }
+
+    // ثبت خطای سرویس AI — اگر سرویس مرده باشد، ۳۵٪ کامنت‌ها نباید وقت تیک را بگیرند
+    public static function note_failure(string $reason = ''): void {
+        $prev = get_option('apex_omega_ai_last_failure', []);
+        $fails = (int)($prev['fails'] ?? 0) + 1;
+        if (!empty($prev['at']) && (time() - (int)$prev['at'] > 6 * HOUR_IN_SECONDS)) $fails = 1;
+        update_option('apex_omega_ai_last_failure', ['at' => time(), 'fails' => $fails, 'reason' => mb_substr($reason, 0, 200)], false);
+    }
+
+    public static function note_success(): void {
+        delete_option('apex_omega_ai_last_failure');
+    }
+
+    // آیا سرویس AI همین حالا خراب است؟ (خطای اخیر کمتر از ۶ ساعت پیش و ۳ خطای پشت‌سرهم)
+    public static function is_service_down(): bool {
+        $f = get_option('apex_omega_ai_last_failure', []);
+        if (empty($f['at'])) return false;
+        $fails = (int)($f['fails'] ?? 1);
+        return (time() - (int)$f['at'] < 6 * HOUR_IN_SECONDS) && $fails >= 3;
+    }
+
+    /*
+     * 2.2.32 — «مسیر همیشه سریع» برای حجم‌های بالا.
+     * اگر کاربر در عملیات دسته‌ای بدون AI را انتخاب کند (یا موارد زیر را رد کند)،
+     * حتی یک درخواست شبکه هم زده نمی‌شود؛ چون روی هاست اشتراکی هر درخواست
+     * بیرونی می‌تواند کل ریکوئست را به Timeout/504 بکشاند.
+     */
+    const FAST_FLAG = 'apex_omega_ai_fast_until';
+
+    public static function set_fast_mode(int $seconds = 3600): void {
+        update_option(self::FAST_FLAG, time() + max(60, $seconds), false);
+        self::note_failure('حالت سریع (بدون AI) روشن شد — قبل از هر درخواست بررسی می‌شود.');
+        // fails=3 را دستی ست کن تا is_service_down() بلافاصله true شود
+        $prev = get_option('apex_omega_ai_last_failure', []);
+        $prev['fails'] = max(3, (int)($prev['fails'] ?? 0));
+        $prev['at'] = time();
+        update_option('apex_omega_ai_last_failure', $prev, false);
+    }
+
+    public static function fast_mode_active(): bool {
+        return (int) get_option(self::FAST_FLAG, 0) > time();
+    }
+
+    public static function clear_fast_mode(): void {
+        delete_option(self::FAST_FLAG);
+        delete_option('apex_omega_ai_last_failure');
+    }
+
     private static function is_allowed_endpoint(string $url): bool {
         $host = parse_url($url, PHP_URL_HOST);
         if (!$host) return false;
-        $allowed = ['api.gapgpt.app','api.openai.com','gapgpt.app','openrouter.ai'];
+        $allowed = ['api.gapgpt.ir','api.gapgpt.app','api.openai.com','gapgpt.ir','gapgpt.app','openrouter.ai'];
         $host = strtolower($host);
         foreach ($allowed as $a) if ($host === $a || substr($host, -strlen('.'.$a)) === '.'.$a) return true;
         return false;
     }
+    /**
+     * 2.2.38: کلید API را همان‌طور که هست (رمز) نگه می‌دارد.
+     * get_settings() عمداً کلید را رمزگشایی می‌کند تا در نمایش/فیلد ماسک شود؛
+     * اگر save بدون کلید جدید بیاید نباید با «کلید رمزگشایی‌شده» دوباره ذخیره شود.
+     */
+    public static function stored_key(): string {
+        $saved = get_option(self::OPTION_KEY, []);
+        $k = is_array($saved) ? (string) ($saved['api_key'] ?? '') : '';
+        return (string) preg_replace('/[^\x20-\x7E]/', '', $k);
+    }
+
     public static function save_settings(array $data): void {
         $cur = self::get_settings();
-        $raw_key = $data['api_key'] ?? '';
-        // handle masked UI value
-        if ($raw_key === '••••••••' || $raw_key === '') {
-            if (empty($data['api_key']) || $data['api_key'] === '••••••••') {
-                $raw_key = $cur['api_key'];
-            }
+        $raw_key = (string) ($data['api_key'] ?? '');
+        $clear = !empty($data['clear_key']);
+        // 2.2.38: فیلد خالی یا مقدار ماسک = «کلید فعلی را نگه دار» (نه پاک کردن).
+        // پاک کردن فقط با clear_key صریح انجام می‌شود؛ وگرنه هر بار ذخیرهٔ تنظیمات
+        // (مثلاً تغییر مدل) کلید را می‌سوزاند.
+        if (!$clear && ($raw_key === '' || $raw_key === '••••••••' || preg_match('/^[\x{2022}\x{25CF}\x{00B7}\s]+$/u', $raw_key))) {
+            $raw_key = self::stored_key(); // رمز ذخیره‌شده، نه مقدار رمزگشایی‌شده
+            if ($raw_key === '') $raw_key = (string) ($cur['api_key'] ?? '');
         }
-        // encrypt before save
-        $to_store = $raw_key !== '' ? apex_omega_encrypt(sanitize_text_field($raw_key)) : '';
-        // if key is already encrypted format coming from external, don't double encrypt
-        if ($raw_key !== '' && (strpos($raw_key, 'enc1:')===0 || strpos($raw_key, 'b64:')===0)) {
-            $to_store = $raw_key;
-        }
+        if ($clear) $raw_key = '';
+        $raw_key = trim($raw_key);
+        // already encrypted (our format)?
+        $already = (strpos($raw_key, 'enc2:') === 0) || (strpos($raw_key, 'enc1:') === 0) || (strpos($raw_key, 'b64:') === 0);
+        $to_store = ($raw_key === '' || $already) ? $raw_key : apex_omega_encrypt(sanitize_text_field($raw_key));
         $new = [
             'provider' => sanitize_text_field($data['provider'] ?? $cur['provider']),
             'api_key' => $to_store,
             'model' => sanitize_text_field($data['model'] ?? $cur['model']),
-            'endpoint' => (function() use ($data,$cur){ $ep = esc_url_raw($data['endpoint'] ?? $cur['endpoint']); if (!self::is_allowed_endpoint($ep)) $ep = 'https://api.gapgpt.app/v1/chat/completions'; return $ep; })(),
+            'endpoint' => (function() use ($data,$cur){ $ep = esc_url_raw($data['endpoint'] ?? $cur['endpoint']); if (!self::is_allowed_endpoint($ep)) $ep = 'https://api.gapgpt.ir/v1/chat/completions'; return $ep; })(),
         ];
         // اگر کلید خالی آمد، قبلی را نگه دار (برای امنیت فرم)
         if ($to_store === '' && !empty($cur['api_key_raw'])) {
@@ -95,12 +176,13 @@ class AI_Helper {
             'body'=>wp_json_encode($payload, JSON_UNESCAPED_UNICODE),
             'timeout'=>12,
         ]);
-        if (is_wp_error($resp)) return ['success'=>false,'message'=>'خطا: '.$resp->get_error_message()];
+        if (is_wp_error($resp)) { self::note_failure('WP_Error: '.$resp->get_error_message()); return ['success'=>false,'message'=>'خطا: '.$resp->get_error_message()]; }
         $code = wp_remote_retrieve_response_code($resp);
         $body = wp_remote_retrieve_body($resp);
-        if ($code === 200) return ['success'=>true,'message'=>'اتصال موفق — GapGPT پاسخ داد','code'=>$code];
+        if ($code === 200) { self::note_success(); return ['success'=>true,'message'=>'اتصال موفق — GapGPT پاسخ داد','code'=>$code]; }
         $data = json_decode($body,true);
         $msg = $data['error']['message'] ?? $data['message'] ?? substr($body,0,300);
+        self::note_failure('HTTP '.$code.': '.$msg);
         return ['success'=>false,'message'=>'کد '.$code.': '.$msg,'code'=>$code,'raw'=>substr($body,0,800)];
     }
 

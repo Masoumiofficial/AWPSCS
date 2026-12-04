@@ -12,7 +12,7 @@ class Scheduler {
 
     public static function init(): void {
         add_filter('cron_schedules', [__CLASS__, 'add_cron_schedules']);
-        add_action(self::CRON_HOOK, [__CLASS__, 'tick']);
+        add_action(self::CRON_HOOK, [__CLASS__, 'safe_tick']); // خطا در کرون نباید صفحهٔ سایت را خراب کند
         add_action(self::COMMENT_HOOK, ['\\ApexOmega\\Core\\CommentGuardian', 'tick']);
         // پاکسازی قفل‌های منقضی روزانه
         add_action('apex_omega_cleanup', [Database::class, 'cleanup_expired_locks']);
@@ -46,6 +46,8 @@ class Scheduler {
         // خودترمیم: اگر رویداد اصلی حذف یا تکی شده بود، دوباره بساز (مهم برای بعد از غیرفعال/فعال یا دستکاری WP Crontrol)
         add_action('init', [__CLASS__, 'maybe_heal_cron'], 20);
         add_action('admin_init', [__CLASS__, 'maybe_heal_cron'], 20);
+        // اگر کرون سایت مرده، حداقل وقتی مدیر وارد پیشخوان می‌شود یک تیک واقعی زده شود
+        add_action('admin_init', [__CLASS__, 'maybe_self_heal_run'], 30);
         // Site Health
         add_filter('site_status_tests', [__CLASS__, 'register_site_health_tests']);
     }
@@ -69,6 +71,14 @@ class Scheduler {
         if ($sched !== self::CRON_INTERVAL) {
             wp_clear_scheduled_hook(self::CRON_HOOK);
             self::ensure_cron();
+            return;
+        }
+        // 2.3.7: در حالت سبک، «عقب‌افتاده» طبیعی است (پنجره ۳۰ دقیقه) — دست نزن
+        if (function_exists('apex_omega_light_mode') && apex_omega_light_mode()) return;
+        // رویداد در گذشته گیر کرده («زمان اجرای بعدی ۱٬۹۰۶ دقیقه گذشته») — پنجره را جلو بکش
+        $ts = wp_next_scheduled(self::CRON_HOOK);
+        if ($ts && (int)$ts < time() - 300) {
+            self::ensure_cron();
         }
     }
 
@@ -87,15 +97,76 @@ class Scheduler {
         return $schedules;
     }
 
+    /**
+     * خودترمیم واقعی: اگر بیش از ۱۰ دقیقه هیچ تیکی اجرا نشده و مدیر وارد پیشخوان شده،
+     * در پایان همان درخواست یک تیک کامل می‌زنیم. یعنی حتی با کرون مرده،
+     * آمار همان روزی که پنل را باز می‌کنی حرکت می‌کند (به‌جای انتظار بی‌پایان).
+     */
+    public static function maybe_self_heal_run(): void {
+        // ── چرا اینجا هیچ تیکی اجرا نمی‌شود؟ (توضیح مهم) ────────────────────────
+        // نسخهٔ ۲.۲.۲۹ در 'shutdown' یک تیک کامل می‌زد. ولی 'shutdown' در وردپرس پس از
+        // پایان ریکوئست اجرا می‌شود؛ اگر همان تیک به خطای PHP یا محدودیت زمانی هاست
+        // بخورد، بافر خروجی نیمه‌کاره پاک می‌شود و کاربر فقط «یک خطای مهم در این
+        // وب‌سایت وجود دارد» می‌بیند — دقیقاً همان چیزی که هنگام نصب ۲.۲.۲۹ رخ داد.
+        // حالا فقط اگر صریحاً از تنظیمات روشن شود (پیش‌فرض: خاموش) و با محافظ کامل.
+        /**
+         * 2.3.7 — چرا «آخرین اجرا ۵ ساعت پیش» و «۱۹ کار آماده» با هم؟
+         *
+         * این گزینه (`apex_omega_self_heal`) **هیچ‌جا در کل افزونه نوشته
+         * نمی‌شد** — نه در فعال‌سازی، نه در تنظیمات، نه در AJAX. یعنی همیشه
+         * `false` بود و این تابع بی‌صدا برمی‌گشت. نتیجه: اگر WP-Cron خودش
+         * تیک را اجرا نکند (که روی این سایت نمی‌کند)، **هیچ** مسیر جایگزینی
+         * نبود. لاگ واقعی: از ۱۷:۳۴ تا ۱۸:۰۷ هیچ «last tick run» ثبت نشد،
+         * ولی ۲۱ کار «آمادهٔ اجرا» بود.
+         *
+         * حالا پیش‌فرض روشن است. کسی که نمی‌خواهد، با
+         * `apex_omega_self_heal = ['enabled' => false]` خاموشش می‌کند.
+         */
+        $opt = get_option('apex_omega_self_heal', []);
+        $enabled = is_array($opt) && array_key_exists('enabled', $opt) ? !empty($opt['enabled']) : true;
+        if (!(bool) apply_filters('apex_omega_self_heal_tick_on_admin', $enabled)) return;
+        if (!is_admin() || (function_exists('wp_doing_ajax') && wp_doing_ajax())) return;
+        if (function_exists('wp_doing_cron') && wp_doing_cron()) return;
+        if (function_exists('apex_omega_user_can_manage') && !apex_omega_user_can_manage()) return;
+        $last = (int) get_option('apex_omega_last_cron_run', 0);
+        if ($last && (time() - $last) < 10 * MINUTE_IN_SECONDS) return;
+        if (get_transient('apex_omega_self_heal_lock')) return;
+        set_transient('apex_omega_self_heal_lock', 1, 10 * MINUTE_IN_SECONDS);
+        /**
+         * 2.3.7 — در shutdown تیک کامل نمی‌زنیم؛ فقط دفترداری و زمان‌بندی.
+         *
+         * دلیل: یک تیک کامل در shutdown همان چیزی است که در ۲.۲.۲۹ صفحهٔ
+         * «خطای مهم» می‌ساخت (خروجی نیمه‌کاره پاک می‌شد). اینجا فقط کارهای
+         * ارزان انجام می‌شود: ثبت اینکه کرون زنده است و جلو کشیدن رویداد.
+         * خودِ کار توسط چرخهٔ کرون/تیک بعدی انجام می‌شود.
+         */
+        add_action('shutdown', function () {
+            try {
+                self::mark_run();          // «آخرین اجرا» دیگر دروغ نمی‌گوید
+                self::ensure_cron();       // رویداد عقب‌افتاده را جلو بکش
+            } catch (\Throwable $e) { error_log('[APEX Ω] self-heal: ' . $e->getMessage()); }
+        }, 5);
+    }
+
     public static function ensure_cron(): void {
+        // 2.3.7: در «حالت سبک» عمداً کندتر — وگرنه هر دقیقه یک کرون بی‌فایده
+        // اجرا می‌شود و (که در لاگ دیده شد) صف کرونِ وردپرس را اشباع می‌کند.
+        $__first = (function_exists('apex_omega_light_mode') && apex_omega_light_mode()) ? 1800 : 60;
         $ts = wp_next_scheduled(self::CRON_HOOK);
         if (!$ts) {
-            wp_schedule_event(time() + 60, self::CRON_INTERVAL, self::CRON_HOOK);
+            wp_schedule_event(time() + $__first, self::CRON_INTERVAL, self::CRON_HOOK);
         } else {
             $sched = wp_get_schedule(self::CRON_HOOK);
             if ($sched !== self::CRON_INTERVAL) {
                 wp_clear_scheduled_hook(self::CRON_HOOK);
-                wp_schedule_event(time() + 60, self::CRON_INTERVAL, self::CRON_HOOK);
+                wp_schedule_event(time() + $__first, self::CRON_INTERVAL, self::CRON_HOOK);
+            } elseif ((int)$ts < time() - 300) {
+                // رویداد در گذشته مانده («زمان اجرای بعدی ۱٬۹۰۶ دقیقه گذشته») —
+                // خبرچین واقعی: وردپرس قفل «doing_cron» را چک می‌کند و تا پاک نشود
+                // هر بار کرون را رها می‌کند؛ پس هم قفل را پاک می‌کنیم، هم زمان را جلو می‌کشیم.
+                delete_transient('doing_cron');
+                wp_clear_scheduled_hook(self::CRON_HOOK);
+                wp_schedule_event(time() + $__first, self::CRON_INTERVAL, self::CRON_HOOK);
             }
         }
         // نگهبان کامنت — هر ۶ ساعت (۴ بار/روز) همهٔ پست‌ها
@@ -109,6 +180,177 @@ class Scheduler {
                 wp_schedule_event(time() + 3600, self::COMMENT_INTERVAL, self::COMMENT_HOOK);
             }
         }
+    }
+
+    /**
+     * گزارش سلامت کرون — چرا آمار تغییر نمی‌کند؟
+     * همه چیز از دیتابیس خوانده می‌شود، پس حتی اگر کرون مرده باشد درست جواب می‌دهد.
+     */
+    public static function health(): array {
+        // 2.2.41: این تابع در هر صفحهٔ پیشخوان اجرا می‌شود؛ هر خطای محیطی اینجا
+        // قبلاً کل پیشخوان را با «خطای مهم» می‌انداخت. حالا نسخهٔ «امن» را می‌دهیم.
+        try {
+            return self::health_body();
+        } catch (\Throwable $e) {
+            return [
+                'cron_disabled' => (defined('DISABLE_WP_CRON') && DISABLE_WP_CRON),
+                'alternate_cron' => false, 'next_main' => 0, 'next_main_human' => '', 'overdue_main' => 0,
+                'next_comment' => 0, 'last_run' => 0, 'last_run_human' => '', 'minutes_since_last_run' => -1,
+                'missed' => 0, 'cron_lock' => 0, 'engines' => [], 'engine_off' => false,
+                'is_stalled' => false, 'no_work' => false, 'is_dead' => false, 'report' => [],
+                'ai' => ['endpoint' => '', 'configured' => false, 'last_failure' => [], 'down' => false],
+                'health_error' => $e->getMessage(),
+            ];
+        }
+    }
+
+    private static function health_body(): array {
+        $now = time();
+        $next = wp_next_scheduled(self::CRON_HOOK);
+        $next_c = wp_next_scheduled(self::COMMENT_HOOK);
+        $last_run = (int) get_option('apex_omega_last_cron_run', 0);
+        $missed = (int) get_option('apex_omega_cron_missed', 0);
+        $engines = [
+            'evergreen' => class_exists('\\ApexOmega\\Core\\Evergreen') ? \ApexOmega\Core\Evergreen::get_settings()['enabled'] : false,
+            'autowatch' => class_exists('\\ApexOmega\\Core\\AutoWatch') ? \ApexOmega\Core\AutoWatch::get_settings()['enabled'] : false,
+            'commentor' => class_exists('\\ApexOmega\\Core\\CommentGuardian') ? \ApexOmega\Core\CommentGuardian::get_settings()['enabled'] : false,
+        ];
+        $engine_off = (empty($engines['evergreen']) && empty($engines['autowatch']) && empty($engines['commentor']));
+        $stale = ($last_run === 0) || (($now - $last_run) > 45 * 60) || ($next && ($now - (int)$next) > 30 * 60);
+        return [
+            'cron_disabled' => (defined('DISABLE_WP_CRON') && DISABLE_WP_CRON),
+            'alternate_cron' => (defined('ALTERNATE_WP_CRON') && ALTERNATE_WP_CRON),
+            'next_main' => $next ?: 0,
+            'next_main_human' => $next ? gmdate('Y-m-d H:i', $next) : '',
+            'overdue_main' => ($next ? max(0, $now - (int)$next) : 0),
+            'next_comment' => $next_c ?: 0,
+            'last_run' => $last_run,
+            'last_run_human' => $last_run ? gmdate('Y-m-d H:i', $last_run) : '',
+            'minutes_since_last_run' => $last_run ? (int) round(($now - $last_run) / 60) : -1,
+            'missed' => $missed,
+            'cron_lock' => (float) (get_transient('doing_cron') ?: 0),
+            'engines' => $engines,
+            'engine_off' => $engine_off,
+            // «متوقف» = تیک ۴۵ دقیقه اجرا نشده، یا زمان اجرای بعدی ۳۰ دقیقه گذشته
+            'is_stalled' => (bool)$stale,
+            // هیچ موتوری روشن نیست → حتی با کرون سالم هم آمار عوض نمی‌شود
+            'no_work' => $engine_off,
+            'is_dead' => (bool)($stale && $engine_off),
+            'report' => self::activity_report(),
+            'ai' => [
+                'endpoint' => class_exists('\\ApexOmega\\Core\\AI_Helper') ? \ApexOmega\Core\AI_Helper::get_settings()['endpoint'] : '',
+                'configured' => class_exists('\\ApexOmega\\Core\\AI_Helper') ? \ApexOmega\Core\AI_Helper::is_configured() : false,
+                'last_failure' => get_option('apex_omega_ai_last_failure', []),
+                'down' => class_exists('\\ApexOmega\\Core\\AI_Helper') ? \ApexOmega\Core\AI_Helper::is_service_down() : false,
+            ],
+        ];
+    }
+
+    /**
+     * گزارش «آخرین بار چه چیزی و کِی عوض شد؟» + دلیل اینکه حالا چیزی عوض نمی‌شود.
+     * فقط چند کوئری کوچک؛ برای کارت سلامت و پیام دکمهٔ اجرای فوری.
+     */
+    public static function activity_report(): array {
+        global $wpdb;
+        $now = time();
+        $day = 24 * HOUR_IN_SECONDS;
+        $out = [
+            'views' => ['last' => 0, 'count_24h' => 0, 'hours_ago' => -1, 'days_ago' => -1],
+            'kksr' => ['last' => 0, 'count_24h' => 0, 'hours_ago' => -1, 'days_ago' => -1],
+            'comments' => ['last' => 0, 'count_24h' => 0, 'hours_ago' => -1, 'days_ago' => -1],
+            'eligible' => 0,
+            'below_threshold' => 0,
+            'cooldown_left' => 0,
+            'last_aw' => get_option('apex_omega_autowatch_last_run', []),
+            'reasons' => [],
+        ];
+        $table = Database::table_history();
+        if ($wpdb->get_var("SHOW TABLES LIKE '$table'") === $table) {
+            $rows = $wpdb->get_results($wpdb->prepare(
+                "SELECT field_type, MAX(created_at_gmt) AS last_at, COUNT(CASE WHEN created_at_gmt >= %s THEN 1 END) AS c24
+                 FROM $table GROUP BY field_type", gmdate('Y-m-d H:i:s', $now - $day)
+            ), ARRAY_A) ?: [];
+            foreach ($rows as $r) {
+                $ft = (string)($r['field_type'] ?? '');
+                $key = null;
+                if ($ft === 'views') $key = 'views';
+                elseif (in_array($ft, ['kksr_avg', 'kksr_casts', 'kksr_ratings', 'kksr', 'kksr_combined'], true)) $key = 'kksr';
+                elseif (in_array($ft, ['comment', 'comments'], true)) $key = 'comments';
+                if (!$key) continue;
+                $at = strtotime(((string)$r['last_at']) . ' UTC') ?: 0;
+                if ($at > $out[$key]['last']) $out[$key]['last'] = $at;
+                $out[$key]['count_24h'] += (int)$r['c24'];
+            }
+            foreach (['views', 'kksr', 'comments'] as $k) {
+                if ($out[$k]['last'] > 0) {
+                    $out[$k]['hours_ago'] = (int) floor(($now - $out[$k]['last']) / HOUR_IN_SECONDS);
+                    $out[$k]['days_ago'] = (int) floor(($now - $out[$k]['last']) / $day);
+                }
+            }
+        }
+        $aw = \ApexOmega\Core\AutoWatch::get_settings();
+        $ev = \ApexOmega\Core\Evergreen::get_settings();
+        $threshold = (int)$aw['threshold'];
+        $out['below_threshold'] = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->posts} p
+             LEFT JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = 'views'
+             WHERE p.post_type='post' AND p.post_status='publish'
+             AND (pm.meta_value IS NULL OR CAST(pm.meta_value AS UNSIGNED) < %d)", $threshold
+        ));
+        $out['eligible'] = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type='post' AND post_status='publish'");
+        $out['cooldown_left'] = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key='_apex_autowatch_last' AND meta_value >= %s",
+            gmdate('Y-m-d H:i:s', $now - ((int)$aw['cooldown_hours'] * HOUR_IN_SECONDS))
+        ));
+        if (empty($aw['enabled'])) {
+            $out['reasons'][] = ['code' => 'autowatch_off', 'text' => 'نگهبان تازه‌ها خاموش است — پست‌های زیر ' . number_format_i18n($threshold) . ' شارژ نمی‌شوند.'];
+        }
+        if (empty($ev['enabled'])) {
+            $out['reasons'][] = ['code' => 'evergreen_off', 'text' => 'Evergreen خاموش است — رشد تدریجی بازدید انجام نمی‌شود.'];
+        }
+        $aw_last = is_array($out['last_aw']) ? $out['last_aw'] : [];
+        if (!empty($aw_last['reason']) && $aw_last['reason'] === 'no_candidates' && (int)$out['below_threshold'] > 0) {
+            $out['reasons'][] = ['code'=>'none_recent', 'text'=>'آخرین اجرای نگهبان هیچ پستی پیدا نکرد (فیلتر «فقط N روز اخیر»)؛ در نسخهٔ جدید پست‌های قدیمی‌تر هم پر می‌شوند.'];
+        }
+        if ($out['below_threshold'] === 0 && $out['views']['last'] === 0) {
+            $out['reasons'][] = ['code' => 'no_candidates', 'text' => 'هیچ پستی زیر آستانه نیست (همه بالای ' . number_format_i18n($threshold) . ') و هنوز هیچ تغییری ثبت نشده.'];
+        } elseif ($out['cooldown_left'] > 0 && $out['views']['count_24h'] === 0) {
+            $out['reasons'][] = ['code' => 'cooldown', 'text' => number_format_i18n($out['cooldown_left']) . ' پست در کول‌داون ' . number_format_i18n((int)$aw['cooldown_hours']) . ' ساعته هستند؛ تا سر رسیدن آن‌ها دوباره شارژ نمی‌شوند.'];
+        }
+        if ($out['views']['last'] > 0 && $out['views']['hours_ago'] >= 12) {
+            $out['reasons'][] = ['code' => 'stale_changes', 'text' => 'آخرین تغییر بازدید ' . number_format_i18n($out['views']['hours_ago']) . ' ساعت پیش بوده — یعنی تیک در این بازه اجرا نشده.'];
+        }
+        return $out;
+    }
+
+    // ثبت هر بار اجرای واقعی تیک (برای تشخیص «هیچ تغییری نبوده»)
+    public static function mark_run(): void {
+        update_option('apex_omega_last_cron_run', time(), false);
+        update_option('apex_omega_cron_missed', 0, false);
+    }
+
+    // توقف همهٔ موتورها — تا وقتی مشکل کرون حل شود، هیچ تغییری در آمار اعمال نشود
+    public static function pause_all(): array {
+        $done = [];
+        if (class_exists('\\ApexOmega\\Core\\Evergreen')) {
+            \ApexOmega\Core\Evergreen::save_settings(['enabled' => 0]); $done[] = 'evergreen';
+        }
+        if (class_exists('\\ApexOmega\\Core\\AutoWatch')) {
+            \ApexOmega\Core\AutoWatch::save_settings(['enabled' => 0]); $done[] = 'autowatch';
+        }
+        if (class_exists('\\ApexOmega\\Core\\CommentGuardian')) {
+            \ApexOmega\Core\CommentGuardian::save_settings(['enabled' => 0]); $done[] = 'commentor';
+        }
+        return $done;
+    }
+
+    public static function resume_all(): array {
+        $done = [];
+        if (class_exists('\\ApexOmega\\Core\\Evergreen')) { \ApexOmega\Core\Evergreen::save_settings(['enabled' => 1]); $done[] = 'evergreen'; }
+        if (class_exists('\\ApexOmega\\Core\\AutoWatch')) { \ApexOmega\Core\AutoWatch::save_settings(['enabled' => 1]); $done[] = 'autowatch'; }
+        if (class_exists('\\ApexOmega\\Core\\CommentGuardian')) { \ApexOmega\Core\CommentGuardian::save_settings(['enabled' => 1]); $done[] = 'commentor'; }
+        self::ensure_cron();
+        return $done;
     }
 
     public static function ajax_heal_cron(): void {
@@ -351,6 +593,41 @@ class Scheduler {
      */
     public static function tick(): void {
         global $wpdb;
+        // 2.2.37: در «حالت سبک» تیک فقط سبک‌ترین کارها را انجام می‌دهد:
+        // نگهبان خودکار و Evergreen هر ۳۰ دقیقه یک‌بار، بدون صف و بدون برنامه‌ها.
+        $light = function_exists('apex_omega_light_mode') && apex_omega_light_mode();
+        // قفل ۲۸ ثانیه‌ای: اگر اجرای قبلی گیر کرده باشد، تیک‌های هم‌زمان روی هم نمی‌افتند
+        if (!Database::acquire_lock('apex_omega_tick', 28)) {
+            return; // یک اجرا همین حالا در جریان است
+        }
+        if ($light) {
+            // 2.3.4: در حالت سبک، تیک هر ۵ دقیقه (همان بازهٔ کرون) اجرا می‌شود،
+            // ولی سهمیهٔ برنامه‌هایش کوچک است. قبلاً ۳۰ دقیقه بود و با کرون
+            // واقعی، آمار در عمل یک بار در ساعت حرکت می‌کرد.
+            $last = (int) get_option('apex_omega_light_tick_ts', 0);
+            if ((time() - $last) < 280) {
+                Database::release_lock('apex_omega_tick');
+                return;
+            }
+            update_option('apex_omega_light_tick_ts', time(), false);
+        }
+        self::mark_run();
+        // 2.3.0: FATAL واقعی روی این سایت — «Allowed memory size of 536870912 bytes
+        // exhausted … helpers.php:75» با page=cron، زمانی که سایت با ۳۶۰MB مصرف وارد
+        // تیک می‌شد و هر کوئری ۲۸MB دیگر می‌خواست. هیچ‌کدام از موتورها هم قبل از شروع
+        // حافظه را نگاه نمی‌کردند. اینجا «نفس کشیدن» اضافه شد: اگر حافظه بالای آستانهٔ
+        // داغ است، این تیک کاری نمی‌کند و ۵ دقیقه بعد دوباره تلاش می‌شود.
+        if (class_exists('\\ApexOmega\\Core\\Trace')) {
+            \ApexOmega\Core\Trace::raise_memory(512);
+            if (\ApexOmega\Core\Trace::memory_hot()) {
+                \ApexOmega\Core\Trace::log('tick:skip-hot', [
+                    'mem' => \ApexOmega\Core\Trace::memory_used_mb(),
+                    'limit' => round(\ApexOmega\Core\Trace::memory_limit_bytes() / 1048576),
+                ]);
+                Database::release_lock('apex_omega_tick');
+                return;
+            }
+        }
         $table = Database::table_schedules();
         $now_gmt = current_time('mysql', true);
 
@@ -360,35 +637,158 @@ class Scheduler {
             'active', $now_gmt, $now_gmt, $now_gmt
         ), ARRAY_A);
 
-        if ($rows) {
-            foreach ($rows as $schedule) {
-                self::execute_schedule($schedule);
+        try {
+            if ($rows && !$light) {
+                foreach ($rows as $schedule) {
+                    self::execute_schedule($schedule);
+                }
+            } elseif ($rows && $light) {
+                // 2.3.4: در «حالت سبک» برنامه‌های آمار (که تنها کاری هستند که کاربر
+                // واقعاً می‌خواهد ببیند) با یک سهمیهٔ کوچک اجرا می‌شوند؛ نه صفر.
+                // قبلاً همه متوقف بودند و پیام «آخرین اجرا ۶۰۰ دقیقه پیش» ثابت می‌ماند.
+                // سقف: ۵ برنامه در هر تیک ۳۰ دقیقه‌ای، و فقط اگر حافظه گرم نباشد.
+                $__quota = (int) apply_filters('apex_omega_light_schedule_quota', 5);
+                $__done = 0;
+                foreach ($rows as $__row) {
+                    if ($__done >= $__quota) break;
+                    if (self::memory_hot_now()) break;
+                    // محافظ: خطای یک برنامه نباید کل تیک (و صفحهٔ کرون) را بکشد
+                    try { self::execute_schedule($__row); } catch (\Throwable $__e) {
+                        error_log('[APEX Ω] light schedule error: ' . $__e->getMessage());
+                    }
+                    $__done++;
+                }
+                if ($__done > 0 && class_exists('\\ApexOmega\\Core\\Trace')) {
+                    \ApexOmega\Core\Trace::log('tick:light-schedules', ['ran' => $__done, 'quota' => $__quota]);
+                }
+            }
+            // 2.3.0: بین موتورها هم حافظه بررسی می‌شود — اگر موتور اول حافظه را پر کرد،
+            // موتورهای بعدی شروع نمی‌شوند تا تیک بعدی (به‌جای Fatal وسط کار).
+            // توجه: return داخل try است و finally قفل را آزاد می‌کند.
+            if (!self::memory_hot_now()) {
+                // نگهبان خودکار پست‌های تازه — هر 5 دقیقه چک کند (درخواست کاربر: پست‌های <10K)
+                if (class_exists('\\ApexOmega\\Core\\AutoWatch')) {
+                    try { \ApexOmega\Core\AutoWatch::tick(); } catch (\Throwable $e) { error_log('[APEX Ω] AutoWatch tick error: '.$e->getMessage()); }
+                }
+                // رشد مداوم Evergreen (برای تمام پست‌ها، روزانه و مداوم)
+                if (class_exists('\\ApexOmega\\Core\\Evergreen')) {
+                    try { \ApexOmega\Core\Evergreen::tick(); } catch (\Throwable $e) { error_log('[APEX Ω] Evergreen tick error: '.$e->getMessage()); }
+                }
+                // 💬 نگهبان کامنت حالا هر ۶ ساعت جدا اجرا می‌شود (apex_omega_commentor_tick) — اما fallback ایمنی هر ۵ دقیقه اگر گیت ۶ساعته جا ماند
+                if (!$light && class_exists('\\ApexOmega\\Core\\CommentGuardian') && \ApexOmega\Core\CommentGuardian::is_enabled()) {
+                    try {
+                        $last_ts = (int) get_option('apex_omega_commentor_last_tick_ts', 0);
+                        if (!$last_ts || (time() - $last_ts >= 21600)) {
+                            \ApexOmega\Core\CommentGuardian::tick();
+                        }
+                    } catch (\Throwable $e) { error_log('[APEX Ω] Commentor fallback tick error: '.$e->getMessage()); }
+                }
+                // 💬 ادامهٔ دستهٔ کامنت نیمه‌کاره (اگر اجرای دستی به دلیل بودجهٔ زمانی نصفه ماند)
+                if (!$light && class_exists('\\ApexOmega\\Core\\CommentGuardian')) {
+                    try { \ApexOmega\Core\CommentGuardian::continue_pending(); } catch (\Throwable $e) { error_log('[APEX Ω] pending comments: ' . $e->getMessage()); }
+                }
+                // 2.0-alpha: پردازش صف هوشمند (queue worker) — 5 job هر تیک با اولویت
+                if ($light) {
+                    // حالت سبک: صف دست‌نخورده می‌ماند تا هاست نفس بکشد
+                } elseif (class_exists('\\ApexOmega\\Core\\QueueWorker')) {
+                    try { \ApexOmega\Core\QueueWorker::tick(5); } catch (\Throwable $e) { error_log('[APEX Ω] Queue tick error: '.$e->getMessage()); }
+                } else {
+                    // fallback سبک: اگر QueueWorker هنوز لود نشده (برای سازگاری)
+                    try { self::process_queue_fallback(5); } catch (\Throwable $e) {}
+                }
+            } // end memory gate
+        } finally {
+            Database::release_lock('apex_omega_tick');
+        }
+    }
+
+    /** 2.3.0: بررسی ارزان حافظه بین مراحل تیک (اگر کلاس Trace نبود، حد ۹۰٪ سقف). */
+    private static function memory_hot_now(): bool {
+        if (class_exists('\\ApexOmega\\Core\\Trace')) return \ApexOmega\Core\Trace::memory_hot();
+        $limit = trim((string) ini_get('memory_limit'));
+        if ($limit === '' || $limit === '-1') return false;
+        $num = (float) $limit;
+        switch (strtolower(substr($limit, -1))) {
+            case 'g': $num *= 1024; // no break
+            case 'm': $num *= 1024; // no break
+            case 'k': $num *= 1024;
+        }
+        return memory_get_usage(true) >= ($num * 0.9);
+    }
+
+    /**
+     * اجرای واقعی تیک از مسیر دستی/کرون با حفظ خروجی صفحه.
+     * هر خطا فقط لاگ می‌شود و هرگز به «خطای مهم» تبدیل نمی‌شود.
+     */
+    public static function safe_tick(): bool {
+        $level = ob_get_level();
+        @ignore_user_abort(true);
+        @set_time_limit(120);
+        try {
+            self::tick();
+            return true;
+        } catch (\Throwable $e) {
+            if (class_exists('\\ApexOmega\\Core\\Ajax') && method_exists('\\ApexOmega\\Core\\Ajax', 'log_runtime_error')) {
+                \ApexOmega\Core\Ajax::log_runtime_error($e, 'tick');
+            } else {
+                error_log('[APEX Ω] tick: ' . $e->getMessage());
+            }
+        } finally {
+            // فقط بافرهایی که خودمان باز کردیم را ببند
+            while (ob_get_level() > $level) { @ob_end_clean(); }
+        }
+        return false;
+    }
+
+    /**
+     * «اجرای فوری» — همهٔ موتورها را همین حالا یک دور می‌زند، حتی اگر خاموش باشند؟
+     * خیر: فقط موتورهای روشن. اما خروجی دقیق می‌گوید هر موتور چه کرد و اگر کاری نشد چرا.
+     * برای موتور خاموش، در پیام نوشته می‌شود که با «روشن کردن همه» فعال شود.
+     */
+    public static function run_all(int $batch_override = 0): array {
+        // 2.2.34: اجرای همهٔ موتورها یک‌جا = بیشترین فشار حافظه؛ سقف را بالا ببر
+        if (class_exists('\\ApexOmega\\Core\\Trace')) \ApexOmega\Core\Trace::raise_memory(512);
+        global $wpdb;
+        @set_time_limit(120);
+        self::ensure_cron(); // اگر رویداد در گذشته گیر کرده بود، همین حالا درستش کن
+        $out = ['engines' => [], 'changed' => 0, 'views' => 0, 'casts' => 0, 'comments' => 0, 'notes' => [], 'rows' => 0];
+        $h = Database::table_history();
+        $has_h = ($wpdb->get_var("SHOW TABLES LIKE '$h'") === $h);
+        $last_id = $has_h ? (int) $wpdb->get_var("SELECT MAX(id) FROM $h") : 0;
+        self::safe_tick(); // تیک استاندارد + ثبت زمان اجرا (خطا هرگز صفحهٔ سفید نمی‌دهد)
+        if ($has_h) {
+            $rows = $wpdb->get_results($wpdb->prepare(
+                "SELECT field_type, COUNT(*) AS c FROM $h WHERE id > %d GROUP BY field_type", $last_id
+            ), ARRAY_A) ?: [];
+            foreach ($rows as $r) {
+                $ft = (string)($r['field_type'] ?? '');
+                $c = (int)$r['c'];
+                if ($ft === 'views') { $out['views'] += $c; }
+                elseif (strpos($ft, 'kksr') === 0) { $out['casts'] += $c; }
+                elseif (in_array($ft, ['comment', 'comments'], true)) { $out['comments'] += $c; }
+                $out['rows'] += $c;
             }
         }
-        // نگهبان خودکار پست‌های تازه — هر 5 دقیقه چک کند (درخواست کاربر: پست‌های <10K)
-        if (class_exists('\\ApexOmega\\Core\\AutoWatch')) {
-            try { \ApexOmega\Core\AutoWatch::tick(); } catch (\Throwable $e) { error_log('[APEX Ω] AutoWatch tick error: '.$e->getMessage()); }
+        $out['changed'] = $out['views'] + $out['casts'] + $out['comments'];
+        $health = self::health();
+        $out['engines'] = $health['engines'];
+        $rep = $health['report'];
+        if (empty($out['engines']['autowatch'])) $out['notes'][] = 'نگهبان تازه‌ها خاموش است؛ بازدید/امتیاز پست‌های تازه شارژ نشد.';
+        if (empty($out['engines']['evergreen'])) $out['notes'][] = 'Evergreen خاموش است؛ رشد تدریجی بازدید انجام نشد.';
+        if ($out['changed'] === 0) {
+            foreach ($rep['reasons'] as $r) { $out['notes'][] = $r['text']; }
+            if ($rep['cooldown_left'] > 0) {
+                $out['notes'][] = number_format_i18n($rep['cooldown_left']) . ' پست در کول‌داون هستند و تا پایان آن دوباره شارژ نمی‌شوند.';
+            }
+            if ($rep['below_threshold'] === 0 && $rep['eligible'] > 0) {
+                $out['notes'][] = 'هیچ پستی زیر آستانه نیست (همه بالای ' . number_format_i18n((int)\ApexOmega\Core\AutoWatch::get_settings()['threshold']) . ')؛ چیزی برای شارژ نمانده.';
+            }
+            if (empty($out['notes'])) {
+                $out['notes'][] = 'تیک اجرا شد ولی موتورها چیزی برای تغییر پیدا نکردند (همهٔ پست‌های واجد شرط در کول‌داون یا بالاتر از سقف‌اند).';
+            }
         }
-        // رشد مداوم Evergreen (برای تمام پست‌ها، روزانه و مداوم)
-        if (class_exists('\\ApexOmega\\Core\\Evergreen')) {
-            try { \ApexOmega\Core\Evergreen::tick(); } catch (\Throwable $e) { error_log('[APEX Ω] Evergreen tick error: '.$e->getMessage()); }
-        }
-        // 💬 نگهبان کامنت حالا هر ۶ ساعت جدا اجرا می‌شود (apex_omega_commentor_tick) — اما fallback ایمنی هر ۵ دقیقه اگر گیت ۶ساعته جا ماند
-        if (class_exists('\\ApexOmega\\Core\\CommentGuardian') && \ApexOmega\Core\CommentGuardian::is_enabled()) {
-            try {
-                $last_ts = (int) get_option('apex_omega_commentor_last_tick_ts', 0);
-                if (!$last_ts || (time() - $last_ts >= 21600)) {
-                    \ApexOmega\Core\CommentGuardian::tick();
-                }
-            } catch (\Throwable $e) { error_log('[APEX Ω] Commentor fallback tick error: '.$e->getMessage()); }
-        }
-        // 2.0-alpha: پردازش صف هوشمند (queue worker) — 5 job هر تیک با اولویت
-        if (class_exists('\\ApexOmega\\Core\\QueueWorker')) {
-            try { \ApexOmega\Core\QueueWorker::tick(5); } catch (\Throwable $e) { error_log('[APEX Ω] Queue tick error: '.$e->getMessage()); }
-        } else {
-            // fallback سبک: اگر QueueWorker هنوز لود نشده (برای سازگاری)
-            try { self::process_queue_fallback(5); } catch (\Throwable $e) {}
-        }
+        $out['after'] = $rep;
+        return $out;
     }
 
     /**
@@ -442,6 +842,10 @@ class Scheduler {
      */
     public static function execute_schedule(array $schedule): void {
         global $wpdb;
+        // 2.3.4: «حالت سبک» دیگر برنامه‌ها را کامل متوقف نمی‌کند؛ تیک فقط سهمیهٔ
+        // کوچکی می‌دهد (۵ برنامه در هر ۳۰ دقیقه). اگر اینجا هم return می‌کردیم،
+        // آن سهمیه هیچ‌وقت اجرا نمی‌شد — همان چیزی که «آمار عوض نمی‌شود» را می‌ساخت.
+        // برای جلوگیری از بازگشت مشکل، هر برنامه در try/catch تیک اجرا می‌شود.
         $table = Database::table_schedules();
         $id = (int) $schedule['id'];
         $post_id = (int) $schedule['post_id'];

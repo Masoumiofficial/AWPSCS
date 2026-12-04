@@ -543,7 +543,7 @@ $last_snap = \ApexOmega\Core\Database::get_last_snapshot();
   <!-- AI -->
   <div class="apex-card" style="margin-top:18px;">
     <h3>🤖 GapGPT — پیشنهاد کاملاً خودکار (اختیاری)</h3>
-    <p>کلید از <a href="https://gapgpt.app/platform-v2" target="_blank">gapgpt.app</a> — <a href="https://gapgpt.app/platform-v2/docs/quickstart" target="_blank">quickstart</a> — کلید با AUTH_KEY رمزنگاری می‌شود</p>
+    <p>کلید از <a href="https://gapgpt.ir/platform-v2" target="_blank">gapgpt.ir</a> — <a href="https://gapgpt.ir/platform-v2/docs/quickstart" target="_blank">quickstart</a> — کلید با AUTH_KEY رمزنگاری می‌شود</p>
     <form id="apex-ai-form" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
       <div class="apex-field"><label>Endpoint</label><input type="url" id="apex-ai-endpoint" value="<?php echo esc_attr($ai_set['endpoint']); ?>"></div>
       <div class="apex-field"><label>مدل</label><input type="text" id="apex-ai-model" value="<?php echo esc_attr($ai_set['model']); ?>"></div>
