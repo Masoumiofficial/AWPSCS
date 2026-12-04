@@ -69,9 +69,15 @@ class AI_Helper {
             $merged['api_key_had'] = ($stored !== '');
             // masked for UI
             $merged['api_key_masked'] = $merged['api_key'] ? '••••••••' : '';
+            // 2.3.10: شاهدِ قابل‌نمایش برای «ذخیره شد یا نه» — طول کلید رمزگشایی‌شده
+            // و طول مقدار خام ذخیره‌شده. اگر این‌ها صفر بمانند، کلید واقعاً نرفته است.
+            $merged['api_key_len'] = strlen((string) $merged['api_key']);
+            $merged['api_key_stored_len'] = strlen((string) $stored);
         } else {
             $merged['api_key_masked'] = '';
             $merged['api_key_raw'] = '';
+            $merged['api_key_len'] = 0;
+            $merged['api_key_stored_len'] = 0;
         }
         return $merged;
     }

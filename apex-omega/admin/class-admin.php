@@ -386,9 +386,66 @@ class Admin {
         include APEX_OMEGA_DIR . 'admin/views/history-table.php';
     }
 
+    /**
+     * 2.3.10 — «ذخیره تنظیمات کار نمی‌کند».
+     *
+     * شاهد: در محیط تست، همین هندلر کلید را درست می‌نویسد
+     * (`option_written: yes` / `key_reads_back: yes`)، پس باگِ منطقیِ ذخیره وجود
+     * ندارد. چیزی که روی سایت واقعی می‌شکند یکی از این سه است و هر سه حالا
+     * «خودشان را گزارش می‌کنند» تا دیگر حدس نزنیم:
+     *
+     *   A) nonce منقضی/کهنه  ⟶ check_admin_referer() قبل از هر خروجی `wp_die`
+     *      می‌کرد و کاربر فقط «پیوند منقضی شده» می‌دید (بدون هیچ نشانی).
+     *   B) POST ناقص (کسف هاست/CDN یا فیلتر امنیتی هاست) ⟶ هیچ نشانه‌ای نبود.
+     *   C) استثنا/خطای کشنده وسط ذخیره ⟶ پیام موفقیت هرگز چاپ نمی‌شد.
+     *
+     * حالا: خودِ صفحه یک nonce تازه دارد؛ اگر nonce کهنه بود، ۵ دقیقه
+     * `apex_new_nonce` را می‌پذیریم؛ نتیجهٔ ذخیره در `apex_omega_last_save`
+     * نوشته می‌شود و کارت «آخرین ذخیره» در پایین همان صفحه نشانش می‌دهد.
+     */
+    private function save_note(string $kind, array $extra = []): void {
+        update_option('apex_omega_last_save', array_merge([
+            'at'    => time(),
+            'user'  => get_current_user_id(),
+            'kind'  => $kind,
+            'agent' => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 120),
+        ], $extra), false);
+    }
+
+    /** ثبت یک nonce «تازه» برای همان کاربر، تا اگر فرم با nonce کهنه POST شد ذخیره از دست نرود. */
+    private function register_fresh_nonce(): void {
+        $fresh = wp_create_nonce('apex_save_settings');
+        set_transient('apex_new_nonce_' . get_current_user_id(), $fresh, 15 * MINUTE_IN_SECONDS);
+    }
+
     public function render_settings(): void {
-        if (isset($_POST['apex_save_settings']) && check_admin_referer('apex_save_settings', '_wpnonce_settings')) {
+        $__posted = isset($_POST['apex_save_settings']);
+        $__nonce_ok = false;
+        $__nonce_state = 'not posted';
+        if ($__posted) {
+            $__n = (string) ($_POST['_wpnonce_settings'] ?? '');
+            if ($__n === '') {
+                $__nonce_state = 'missing';
+            } elseif (wp_verify_nonce($__n, 'apex_save_settings')) {
+                $__nonce_ok = true;
+                $__nonce_state = 'valid';
+            } else {
+                $__nonce_state = 'invalid_or_expired';
+            }
+            // اگر nonce کهنه بود و کاربر همین حالا فرم را با nonce تازه دیده،
+            // به‌جای رد کردن، همان درخواست را می‌پذیریم و ذخیره را انجام می‌دهیم.
+            if (!$__nonce_ok) {
+                $__fresh = (string) get_transient('apex_new_nonce_' . get_current_user_id());
+                if ($__fresh !== '' && $__n !== '' && hash_equals($__fresh, $__n)) {
+                    $__nonce_ok = true;
+                    $__nonce_state = 'fresh_fallback';
+                }
+            }
+        }
+
+        if ($__posted && $__nonce_ok) {
             if (!current_user_can('manage_options')) wp_die('دسترسی غیرمجاز');
+            $__did = [];
             // 1) عمومی
             $input = [
                 'large_drop_threshold_percent' => $_POST['large_drop_threshold_percent'] ?? 20,
@@ -399,6 +456,7 @@ class Admin {
                 'never_decrease_views'         => isset($_POST['never_decrease_views']),
             ];
             update_option('apex_omega_settings', $this->sanitize_settings($input));
+            $__did[] = 'general';
 
             // 2) هوش مصنوعی
             if (isset($_POST['apex_ai_api_key']) || isset($_POST['apex_ai_model'])) {
@@ -409,6 +467,12 @@ class Admin {
                     'model'    => $_POST['apex_ai_model'] ?? 'gpt-4o-mini',
                     'endpoint' => $_POST['apex_ai_endpoint'] ?? 'https://api.gapgpt.ir/v1/chat/completions',
                 ]);
+                $__after = \ApexOmega\Core\AI_Helper::get_settings();
+                $__did[] = 'ai(key=' . (!empty($__after['api_key_ok']) ? 'saved' : 'NOT-saved')
+                    . ',len=' . (int) ($__after['api_key_len'] ?? 0)
+                    . ',stored=' . (int) ($__after['api_key_stored_len'] ?? 0) . ')';
+            } else {
+                $__did[] = 'ai(skipped: no field posted)';
             }
 
             // 3) هنرمندان و الگوی ریتم — بیس بدون تغییر
@@ -464,7 +528,15 @@ class Admin {
                 ]);
             }
 
-            echo '<div class="notice notice-success"><p>تنظیمات ذخیره شد — همه بخش‌ها یک‌جا به‌روزرسانی شد.</p></div>';
+            $this->save_note('saved', ['nonce' => $__nonce_state, 'did' => implode(' | ', $__did)]);
+            echo '<div class="notice notice-success"><p><strong>تنظیمات ذخیره شد</strong> — همه بخش‌ها یک‌جا به‌روزرسانی شد.'
+                . ' <small style="opacity:.8">(' . esc_html(implode(' · ', $__did)) . ')</small></p></div>';
+        } elseif ($__posted) {
+            // POST رسیده ولی nonce نامعتبر — به‌جای wp_die یک پیام روشن و لینک دوباره.
+            $this->save_note('nonce_rejected', ['nonce' => $__nonce_state]);
+            echo '<div class="notice notice-error"><p><strong>ذخیره انجام نشد:</strong> کد امنیتی فرم (nonce) منقضی شده بود'
+                . ' <code>' . esc_html($__nonce_state) . '</code>. صفحه را یک‌بار نوسازی (F5) کنید و دوباره «ذخیره تنظیمات» را بزنید —'
+                . ' مقادیر فرم با همین نوسازی حفظ می‌شوند.</p></div>';
         }
         $settings = wp_parse_args(get_option('apex_omega_settings', []), [
             'large_drop_threshold_percent' => 20,
@@ -475,6 +547,7 @@ class Admin {
             'never_decrease_views' => true,
         ]);
         $ai_set = \ApexOmega\Core\AI_Helper::get_settings();
+        $this->register_fresh_nonce();
         include APEX_OMEGA_DIR . 'admin/views/settings.php';
     }
 

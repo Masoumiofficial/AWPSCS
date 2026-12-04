@@ -9,6 +9,11 @@ $all_settings = wp_parse_args(get_option('apex_omega_settings', []), [
     'never_decrease_views'         => true,
 ]);
 $ai_set   = \ApexOmega\Core\AI_Helper::get_settings();
+$light_on = function_exists('apex_omega_light_mode') && apex_omega_light_mode();
+$light_auto = get_option('apex_omega_light_auto_on', []);
+$light_nonce_on  = wp_nonce_url(add_query_arg('apex_light', '1', admin_url('admin.php?page=apex-omega-settings')), 'apex_light');
+$light_nonce_off = wp_nonce_url(add_query_arg('apex_light', '0', admin_url('admin.php?page=apex-omega-settings')), 'apex_light');
+$last_save = get_option('apex_omega_last_save', []);
 $cron_ok  = (bool) wp_next_scheduled(\ApexOmega\Core\Scheduler::CRON_HOOK);
 $next_cron = $cron_ok ? get_date_from_gmt(gmdate('Y-m-d H:i:s', wp_next_scheduled(\ApexOmega\Core\Scheduler::CRON_HOOK)), 'Y-m-d H:i:s') : '—';
 ?>
@@ -48,23 +53,35 @@ $next_cron = $cron_ok ? get_date_from_gmt(gmdate('Y-m-d H:i:s', wp_next_schedule
 
     <div class="apex-glass-main">
     <div class="apex-g-panel is-active" role="tabpanel" aria-labelledby="tab-general" data-panel="general">
+      <div class="apex-glass-card" id="apex-light-card">
+        <h3><span class="dot" style="background:<?php echo $light_on ? '#059669' : '#94a3b8'; ?>"></span>حالت سبک <?php echo $light_on ? '<span class="apex-pill" style="background:#dcfce7;color:#166534;border-color:#86efac">روشن</span>' : '<span class="apex-pill">خاموش</span>'; ?></h3>
+        <p class="desc">برای هاست‌های کم‌حافظه. وقتی روشن است: عملیات گروهی سنگین، زمان‌بندی و درخواست‌های AI موقتاً متوقف می‌شوند تا خطای «Allowed memory size» پیش نیاید. آمار و نمایش سایت دست‌نخورده می‌ماند.</p>
+        <?php if (!empty($light_auto['at'])): ?>
+          <p class="desc" style="color:#92400e">⚡ این حالت به‌صورت خودکار در <?php echo esc_html(date_i18n('Y-m-d H:i', (int)$light_auto['at'] + (int)(get_option('gmt_offset') * HOUR_IN_SECONDS))); ?> روشن شد و پس از ۶ ساعت بدون خطای حافظه خودش خاموش می‌شود.</p>
+        <?php endif; ?>
+        <div class="apex-inline">
+          <a class="apex-btn-<?php echo $light_on ? 'ghost' : 'primary'; ?>" href="<?php echo esc_url($light_on ? $light_nonce_off : $light_nonce_on); ?>"><?php echo $light_on ? 'خاموش کردن حالت سبک' : 'روشن کردن حالت سبک'; ?></a>
+          <span class="apex-help">تغییر فوری است — نیازی به «ذخیره تنظیمات» ندارد.</span>
+        </div>
+      </div>
+
       <div class="apex-glass-card">
         <h3><span class="dot"></span>کنترل نوسان و سقف‌های اجرایی</h3>
         <p class="desc">محدودیت ایمنی — از پرش ناگهانی جلوگیری می‌کند، نه از توزیع. بیس و ریتم دست‌نخورده می‌ماند.</p>
         <div class="apex-g-grid">
           <div class="apex-f">
             <label for="f-threshold">آستانهٔ تأیید کاهش بزرگ (%)</label>
-            <input id="f-threshold" type="number" name="large_drop_threshold_percent" value="<?php echo esc_attr($all_settings['large_drop_threshold_percent']); ?>" min="1" max="100" step="0.5">
+            <input id="f-threshold" type="number" name="large_drop_threshold_percent" value="<?php echo esc_attr($all_settings['large_drop_threshold_percent']); ?>" min="0.5" max="100" step="0.5">
             <small>کاهش بیش از این درصد نیاز به تأیید صریح دارد — پیش‌فرض ۲۰٪.</small>
           </div>
           <div class="apex-f">
             <label for="f-max-views">سقف هر اجرا — بازدید</label>
-            <input id="f-max-views" type="number" name="max_default_step_views" value="<?php echo esc_attr($all_settings['max_default_step_views']); ?>" min="1" step="10">
+            <input id="f-max-views" type="number" name="max_default_step_views" value="<?php echo esc_attr($all_settings['max_default_step_views']); ?>" min="10" step="10">
             <small>بیشینه تغییر views در یک اجرا.</small>
           </div>
           <div class="apex-f">
             <label for="f-max-percent">سقف هر اجرا — درصد</label>
-            <input id="f-max-percent" type="number" name="max_default_percent" value="<?php echo esc_attr($all_settings['max_default_percent']); ?>" min="1" max="100" step="0.5">
+            <input id="f-max-percent" type="number" name="max_default_percent" value="<?php echo esc_attr($all_settings['max_default_percent']); ?>" min="0.5" max="100" step="0.5">
             <small>بیشینه تغییر درصدی در هر اجرا.</small>
           </div>
           <div class="apex-f">
@@ -105,7 +122,17 @@ $next_cron = $cron_ok ? get_date_from_gmt(gmdate('Y-m-d H:i:s', wp_next_schedule
             <label for="f-ai-key">API Key (Bearer)</label>
             <input id="f-ai-key" type="password" name="apex_ai_api_key" value="" placeholder="<?php echo !empty($ai_set['api_key_ok']) ? 'کلید ذخیره شده است — برای تغییر، کلید جدید را اینجا بگذار' : 'sk-... از gapgpt.ir'; ?>" autocomplete="new-password">
               <label style="display:block;margin-top:4px;font-size:12px;color:#64748b;"><input type="checkbox" name="apex_ai_key_clear" value="1"> کلید ذخیره‌شده را پاک کن (AI خاموش شود)</label>
-              <?php if (!empty($ai_set['api_key_ok'])): ?><small style="color:#059669;">✅ کلید ذخیره شده و قابل استفاده است</small><?php elseif (!empty($ai_set['api_key_had'])): ?><small style="color:#dc2626;">⚠️ کلید ذخیره‌شده قابل خواندن نیست — یک‌بار دوباره واردش کن</small><?php endif; ?>
+              <?php if (!empty($ai_set['api_key_ok'])): ?><small style="color:#059669;">✅ کلید ذخیره شده و قابل استفاده است (طول <?php echo (int)($ai_set['api_key_len'] ?? 0); ?> کاراکتر)</small>
+              <?php elseif (!empty($ai_set['api_key_had'])): ?><small style="color:#dc2626;">⚠️ کلید ذخیره‌شده قابل خواندن نیست — یک‌بار دوباره واردش کن</small>
+              <?php else: ?><small style="color:#b45309;">هیچ کلیدی ذخیره نشده است.</small><?php endif; ?>
+              <?php if (!empty($last_save)): ?>
+                <small style="display:block;margin-top:6px;color:#475569">آخرین تلاش ذخیره:
+                  <?php echo esc_html(date_i18n('Y-m-d H:i', (int)$last_save['at'] + (int)(get_option('gmt_offset') * HOUR_IN_SECONDS))); ?>
+                  — نتیجه: <code><?php echo esc_html($last_save['kind']); ?></code>
+                  <?php if (!empty($last_save['nonce'])): ?>(nonce: <code><?php echo esc_html($last_save['nonce']); ?></code>)<?php endif; ?>
+                  <?php if (!empty($last_save['did'])): ?><br><?php echo esc_html($last_save['did']); ?><?php endif; ?>
+                </small>
+              <?php endif; ?>
             <small>خالی = بدون تغییر. از <a href="https://gapgpt.ir/platform-v2" target="_blank">gapgpt.ir</a> بگیرید.</small>
           </div>
           <div class="apex-f">
@@ -163,6 +190,40 @@ $next_cron = $cron_ok ? get_date_from_gmt(gmdate('Y-m-d H:i:s', wp_next_schedule
 <script>
 (function(){
   document.documentElement.classList.add('js-enabled');
+
+  /**
+   * 2.3.10 — «ذخیره تنظیمات کار نمی‌کند».
+   *
+   * باگ واقعی: input عددی با min="1" step="10" و مقدار ذخیره‌شدهٔ ۵۰۰. مرورگر
+   * شرط (value-min) %% step == 0 را چک می‌کند → 499/10 عدد صحیح نیست → فیلد
+   * همیشه نامعتبر. آن فیلد در تب پنهان «عمومی» بود، پس مرورگر نمی‌توانست
+   * فوکوس کند و فقط submit را بی‌صدا لغو می‌کرد: هیچ POST، هیچ پیام، هیچ خطا.
+   * حالا: (۱) ترکیب‌های min/step اصلاح شده‌اند؛ (۲) این محافظ قبل از submit
+   * فیلد نامعتبر را آشکار می‌کند و تبش را باز می‌کند تا دیگر هرگز بی‌صدا نشود.
+   */
+  var form = document.getElementById('apex-settings-form');
+  if (form) {
+    // «invalid» روی خود فیلد صادر می‌شود و bubble نمی‌کند — با capture می‌گیریمش.
+    var warned = 0;
+    form.addEventListener('invalid', function (e) {
+      var el = e.target;
+      var panel = el.closest('.apex-g-panel');
+      if (panel) {
+        var tab = document.querySelector('.apex-g-tab[data-tab="' + panel.dataset.panel + '"]');
+        if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
+      }
+      setTimeout(function(){ try { el.focus({preventScroll:false}); } catch (x) { el.focus(); } }, 40);
+      if (warned++) return;   // یک پیام کافی است
+      var lbl = el.closest('.apex-f') ? el.closest('.apex-f').querySelector('label') : null;
+      var why = el.validationMessage || 'مقدار این فیلد مجاز نیست.';
+      setTimeout(function(){
+        alert('ذخیره انجام نشد — این فیلد نامعتبر است:\n'
+          + (lbl ? lbl.textContent.trim() + '\n' : '')
+          + why + '\n\n(مقدار: ' + (el.value || 'خالی') + ')');
+        warned = 0;
+      }, 80);
+    }, true);
+  }
   const root = document.querySelector('.apex-glass-wrap');
   if(!root) return;
   const tabs = root.querySelectorAll('.apex-g-tab');
