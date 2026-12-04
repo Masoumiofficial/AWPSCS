@@ -12,6 +12,10 @@ class QueueWorker {
      */
     public static function tick(int $limit = 5): void {
         global $wpdb;
+        // 2.3.2: روی سایتِ در حالِ مرگ از حافظه، صف هم «نفس بکشد». تیک ۳۲ کوئری
+        // می‌زند؛ وقتی مصرف از ۶۵٪ سقف گذشته یا در ۳۰ دقیقهٔ گذشته Fatal حافظه
+        // داشتیم، بهتر است کار به ۵ دقیقهٔ بعد برود تا هیچ ریکوئستی نمیرد.
+        if (function_exists('apex_omega_memory_tight') && apex_omega_memory_tight()) return;
         $table = Database::table_queue();
         if ($wpdb->get_var("SHOW TABLES LIKE '$table'") !== $table) return;
 
@@ -133,6 +137,9 @@ class QueueWorker {
     public static function enqueue(string $type, array $payload = [], int $priority = 5, int $maxAttempts = 3): string {
         global $wpdb;
         $table = Database::table_queue();
+        // 2.3.2: اگر ساخت جداول به تعویق افتاده (حافظهٔ تنگ) یا جدول نیست،
+        // enqueue نباید خطای دیتابیس بدهد؛ فقط شناسه برمی‌گرداند و هیچ‌کاری نمی‌کند.
+        if ($wpdb->get_var("SHOW TABLES LIKE '$table'") !== $table) return '';
         $jobId = apex_omega_generate_uuid();
         $wpdb->insert($table, [
             'job_id' => $jobId,

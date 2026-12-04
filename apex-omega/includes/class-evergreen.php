@@ -71,6 +71,8 @@ class Evergreen {
             }
         }
         $batch = 32; // 9216 روزانه
+        // اجرای فوری: دستهٔ بزرگ‌تر تا اثر دیده شود (سقف امن ۸۰)
+        $batch = max(1, min(80, (int) apply_filters('apex_omega_evergreen_batch', $batch)));
         $ids = $wpdb->get_col($wpdb->prepare(
             "SELECT p.ID FROM {$wpdb->posts} p WHERE p.post_type='post' AND p.post_status='publish' AND p.ID > %d ORDER BY p.ID ASC LIMIT %d",
             $lastId, $batch

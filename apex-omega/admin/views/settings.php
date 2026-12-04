@@ -103,8 +103,10 @@ $next_cron = $cron_ok ? get_date_from_gmt(gmdate('Y-m-d H:i:s', wp_next_schedule
         <div class="apex-g-grid">
           <div class="apex-f" style="grid-column:1/-1">
             <label for="f-ai-key">API Key (Bearer)</label>
-            <input id="f-ai-key" type="password" name="apex_ai_api_key" value="<?php echo isset($ai_set['api_key']) && $ai_set['api_key'] ? '••••••••' : ''; ?>" placeholder="sk-... از gapgpt.app">
-            <small>خالی = بدون تغییر. از <a href="https://gapgpt.app/platform-v2" target="_blank">gapgpt.app</a> بگیرید.</small>
+            <input id="f-ai-key" type="password" name="apex_ai_api_key" value="" placeholder="<?php echo !empty($ai_set['api_key_ok']) ? 'کلید ذخیره شده است — برای تغییر، کلید جدید را اینجا بگذار' : 'sk-... از gapgpt.ir'; ?>" autocomplete="new-password">
+              <label style="display:block;margin-top:4px;font-size:12px;color:#64748b;"><input type="checkbox" name="apex_ai_key_clear" value="1"> کلید ذخیره‌شده را پاک کن (AI خاموش شود)</label>
+              <?php if (!empty($ai_set['api_key_ok'])): ?><small style="color:#059669;">✅ کلید ذخیره شده و قابل استفاده است</small><?php elseif (!empty($ai_set['api_key_had'])): ?><small style="color:#dc2626;">⚠️ کلید ذخیره‌شده قابل خواندن نیست — یک‌بار دوباره واردش کن</small><?php endif; ?>
+            <small>خالی = بدون تغییر. از <a href="https://gapgpt.ir/platform-v2" target="_blank">gapgpt.ir</a> بگیرید.</small>
           </div>
           <div class="apex-f">
             <label for="f-ai-model">مدل</label>
@@ -112,7 +114,7 @@ $next_cron = $cron_ok ? get_date_from_gmt(gmdate('Y-m-d H:i:s', wp_next_schedule
           </div>
           <div class="apex-f">
             <label for="f-ai-endpoint">Endpoint</label>
-            <input id="f-ai-endpoint" type="url" name="apex_ai_endpoint" value="<?php echo esc_attr($ai_set['endpoint'] ?? 'https://api.gapgpt.app/v1/chat/completions'); ?>">
+            <input id="f-ai-endpoint" type="url" name="apex_ai_endpoint" value="<?php echo esc_attr($ai_set['endpoint'] ?? 'https://api.gapgpt.ir/v1/chat/completions'); ?>">
           </div>
         </div>
         <div class="apex-inline" style="margin-top:12px">

@@ -76,7 +76,7 @@ class ArtistManager {
     /**
      * لیست آرتیست‌ها با تعداد آهنگ
      */
-    public static function get_all_artists(string $taxonomy = null, int $limit = 300): array {
+    public static function get_all_artists(?string $taxonomy = null, int $limit = 300): array {
         if (!$taxonomy) $taxonomy = self::detect_artist_taxonomy();
         if (!$taxonomy) return [];
 
@@ -112,6 +112,21 @@ class ArtistManager {
         if ($w >= 30) return 'tier_5';
         if ($w >= 15) return 'tier_6';
         return 'tier_7';
+    }
+
+    // پیدا کردن tier مناسب برای بازدید — برای هماهنگی امتیاز/کامنت با بازه سفارشی
+    private static function find_tier_for_views(int $views, array $tiers): array {
+        foreach ($tiers as $t) {
+            if ($views >= (int)($t['views_min'] ?? 0) && $views <= (int)($t['views_max'] ?? PHP_INT_MAX)) return $t;
+        }
+        $closest = $tiers[0] ?? ['id'=>'tier_4','views_min'=>80000,'views_max'=>200000];
+        $minDiff = PHP_INT_MAX;
+        foreach ($tiers as $t) {
+            $mid = ((int)($t['views_min'] ?? 0) + (int)($t['views_max'] ?? 0)) / 2;
+            $diff = abs($views - $mid);
+            if ($diff < $minDiff) { $minDiff = $diff; $closest = $t; }
+        }
+        return $closest;
     }
 
     public static function save_weights(array $weights): void {
@@ -392,10 +407,12 @@ class ArtistManager {
             'body'=>wp_json_encode($payload, JSON_UNESCAPED_UNICODE),
             'timeout'=>12,
         ]);
-        if (is_wp_error($resp)) return null;
+        if (is_wp_error($resp)) { AI_Helper::note_failure('WP_Error: '.$resp->get_error_message()); return null; }
         $body = wp_remote_retrieve_body($resp);
         $data = json_decode($body, true);
         $content = $data['choices'][0]['message']['content'] ?? '';
+        if ($content === '') { AI_Helper::note_failure('پاسخ خالی از سرویس AI'); return null; }
+        AI_Helper::note_success();
         if (preg_match('/\d+/', $content, $m)) {
             $score = max(0,min(100,(int)$m[0]));
             set_transient($key, $score, 18 * HOUR_IN_SECONDS);
@@ -425,10 +442,12 @@ class ArtistManager {
             'body'=>wp_json_encode($payload, JSON_UNESCAPED_UNICODE),
             'timeout'=>12,
         ]);
-        if (is_wp_error($resp)) return null;
+        if (is_wp_error($resp)) { AI_Helper::note_failure('WP_Error: '.$resp->get_error_message()); return null; }
         $body = wp_remote_retrieve_body($resp);
         $data = json_decode($body, true);
         $content = $data['choices'][0]['message']['content'] ?? '';
+        if ($content === '') { AI_Helper::note_failure('پاسخ خالی از سرویس AI'); return null; }
+        AI_Helper::note_success();
         if (preg_match('/\d+/', $content, $m)) {
             $score = max(0,min(100,(int)$m[0]));
             set_transient($key, $score, 18 * HOUR_IN_SECONDS);
@@ -478,7 +497,7 @@ class ArtistManager {
             'body'=>wp_json_encode($payload, JSON_UNESCAPED_UNICODE),
             'timeout'=>25,
         ]);
-        if (is_wp_error($resp)) return ['success'=>false,'message'=>$resp->get_error_message()];
+        if (is_wp_error($resp)) { AI_Helper::note_failure('WP_Error: '.$resp->get_error_message()); return ['success'=>false,'message'=>$resp->get_error_message()]; }
 
         $body = wp_remote_retrieve_body($resp);
         $data = json_decode($body, true);
@@ -940,6 +959,19 @@ class ArtistManager {
     }
 
     public static function process_weight_chunk(string $execution_id, int $chunk_size = 0): array {
+        // 2.2.33: نگهبان حافظه — روی این سایت Fatal «Allowed memory size exhausted»
+        // در class-wpdb.php ثبت شده؛ یعنی یک sweep بزرگ، حافظه را تمام کرده بود.
+        $hot = \ApexOmega\Core\Trace::raise_memory(512);
+        \ApexOmega\Core\Trace::log('artist-chunk:start', ['exec' => $execution_id, 'mem' => \ApexOmega\Core\Trace::memory_used_mb()]);
+        // در sweepهای بزرگ، نوشتن «تاریخچهٔ متای هر پست» لازم نیست و فقط حافظه/کوئری می‌خورد
+        $GLOBALS['apex_history_meta_off'] = true;
+        // 2.2.34: تاریخچه برای sweep بزرگ در حافظه بافر و یک‌جا درج می‌شود
+        $GLOBALS['apex_history_bulk'] = true;
+        register_shutdown_function(function () {
+            if (!empty($GLOBALS['apex_history_buf'])) \ApexOmega\Core\History::flush_bulk_buffer();
+        });
+        register_shutdown_function(function () { $GLOBALS['apex_history_meta_off'] = false; });
+
         $job = \ApexOmega\Core\Database::get_job($execution_id);
         if (!$job) return ['success'=>false,'message'=>'کار یافت نشد'];
         if (in_array($job['status'],['done','failed'],true) && (int)$job['processed'] >= (int)$job['total']) return ['success'=>true,'status'=>'done','processed'=>(int)$job['processed'],'total'=>(int)$job['total'],'message'=>'کار قبلا کامل شده'];
@@ -958,6 +990,12 @@ class ArtistManager {
         $applied=0; $errors=[]; $snapshot_rows=[];
         global $wpdb;
         foreach($slice as $item){
+            // 2.2.33: اگر حافظه به آستانهٔ خطر رسید، همین‌جا توقف کن (بقیه در چانک بعدی)
+            if ($hot > 0 && memory_get_usage(true) >= $hot) {
+                \ApexOmega\Core\Trace::log('artist-chunk:mem-stop', ['done' => $applied, 'mem' => \ApexOmega\Core\Trace::memory_used_mb()]);
+                $GLOBALS['apex_chunk_mem_stop'] = true;
+                break;
+            }
             $pid=(int)$item['post_id']; $tier_id=$item['tier_id'];
             if(!get_post($pid)){ $errors[]="پست $pid یافت نشد"; continue; }
             $plock="apex_tier_{$pid}";
@@ -986,14 +1024,19 @@ class ArtistManager {
                 \ApexOmega\Core\History::log($pid,'views',$old_views,$item['views'],'weight_sync',$user_id??get_current_user_id(),$execution_id,null,['tier'=>$tier_id,'chunked'=>true]);
                 \ApexOmega\Core\History::log($pid,'kksr_combined',wp_json_encode(['casts'=>$old_kksr['casts'],'avg'=>$old_kksr['avg'],'ratings'=>$old_kksr['ratings']],JSON_UNESCAPED_UNICODE),wp_json_encode(['casts'=>$item['casts'],'avg'=>$item['avg'],'ratings'=>$item['ratings']],JSON_UNESCAPED_UNICODE),'weight_sync',get_current_user_id(),$execution_id,null,['tier'=>$tier_id,'best'=>$best,'chunked'=>true]);
                 do_action('apex_omega_views_updated',$pid,$old_views,(int)$item['views'],'weight_sync_chunked',$execution_id);
-                $snapshot_rows[]=['post_id'=>$pid,'post_title'=>$item['post_title']??(string)$pid,'tier'=>$tier_id,'old_views'=>$old_views,'new_views'=>$item['views'],'old_casts'=>$old_kksr['casts'],'old_avg'=>$old_kksr['avg'],'old_ratings'=>$old_kksr['ratings'],'best'=>$best,'new_casts'=>$item['casts'],'new_avg'=>$item['avg'],'new_ratings'=>$item['ratings']];
+                $snapshot_rows[]=['post_id'=>$pid,'post_title'=>mb_substr((string)($item['post_title'] ?? $pid), 0, 120),'tier'=>$tier_id,'old_views'=>$old_views,'new_views'=>$item['views'],'old_casts'=>$old_kksr['casts'],'old_avg'=>$old_kksr['avg'],'old_ratings'=>$old_kksr['ratings'],'best'=>$best,'new_casts'=>$item['casts'],'new_avg'=>$item['avg'],'new_ratings'=>$item['ratings']];
                 $applied++;
             } catch(\Throwable $e){ $wpdb->query('ROLLBACK'); $errors[]="پست $pid: ".$e->getMessage(); }
             \ApexOmega\Core\Database::release_lock($plock);
         }
         $new_processed=$processed+$applied;
         $opt_key='apex_job_snapshot_'.$execution_id;
-        $acc=get_option($opt_key,[]); if(!is_array($acc)) $acc=[]; $acc=array_merge($acc,$snapshot_rows); update_option($opt_key,$acc,false);
+        // 2.2.34: اسنپ‌شات را به‌جای خواندن/بازنویسی کامل آرایه در هر چانک،
+        // «افزایشی» ذخیره می‌کنیم؛ خواندن آرایهٔ چند-هزارتایی در هر چانک منبع
+        // اصلی همان Fatal «Allowed memory size exhausted» در wpdb بود.
+        $acc_chunk_key = $opt_key . '_chunk_' . $processed;
+        update_option($acc_chunk_key, $snapshot_rows, false);
+        $acc = $snapshot_rows; // برای بخش‌هایی که بعداً در همین تابع از $acc استفاده می‌کنند
         if($applied===0 && !empty($errors) && count($slice)===count($errors)){ \ApexOmega\Core\Database::increment_job_retry($execution_id); \ApexOmega\Core\Database::release_lock($lock_key); return ['success'=>false,'message'=>'خطا chunk: '.implode(' | ',array_slice($errors,0,3)),'errors'=>$errors,'processed'=>$processed,'total'=>$total,'retry'=>true]; }
         $is_done=($new_processed >= $total);
         \ApexOmega\Core\Database::update_job_progress($execution_id,$new_processed,$is_done?'done':'running');
@@ -1068,7 +1111,11 @@ class ArtistManager {
             if ($with_comments) {
                 try {
                     $c_added = \ApexOmega\Core\CommentGuardian::send_for_post($pid, 1);
-                    if (empty($c_added['success']) || empty($c_added['inserted'])) {
+                    // اگر پست به سقف کامنت رسیده باشد، مسیر جایگزین هم نباید از سقف رد شود
+                    $cg_set = \ApexOmega\Core\CommentGuardian::get_settings();
+                    $cg_cap = (int)($cg_set['max_per_post'] ?? 60);
+                    $cg_cur = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->comments} WHERE comment_post_ID=%d AND comment_approved='1'", $pid));
+                    if ($cg_cur < $cg_cap && (empty($c_added['success']) || empty($c_added['inserted']))) {
                         $who = \ApexOmega\Core\CommentGuardian::generate_name();
                         $title_tmp = get_the_title($pid);
                         $artist_tmp = '';
@@ -1077,11 +1124,12 @@ class ArtistManager {
                             $terms_tmp = wp_get_post_terms($pid, $tax_tmp, ['fields'=>'names']);
                             if (!empty($terms_tmp) && !is_wp_error($terms_tmp)) $artist_tmp = $terms_tmp[0];
                         }
-                        $text_tmp = \ApexOmega\Core\CommentGuardian::generate_text($pid, $artist_tmp ?: 'هنرمند', $title_tmp, (int)$w, (int)$vals['views'], true);
-                        if ($text_tmp) {
-                            if (get_post_field('comment_status', $pid) !== 'open') wp_update_post(['ID'=>$pid,'comment_status'=>'open']);
-                            $comment_time_gmt_tmp = gmdate('Y-m-d H:i:s', time() - mt_rand(0, 300));
-                            wp_insert_comment([
+                        // یکتا و بدون عدد؛ متای _apex_commentor هم ثبت می‌شود تا بعداً قابل پاک‌سازی باشد
+                        $text_tmp = \ApexOmega\Core\CommentGuardian::unique_text($pid, (string)$artist_tmp, $title_tmp, (int)$w, (int)$vals['views'], true);
+                        if ($text_tmp !== '') {
+                            apex_omega_ensure_comments_open((int)$pid);
+                            $comment_time_gmt_tmp = \ApexOmega\Core\CommentGuardian::comment_time_gmt((int)$pid, 48);
+                            $cid_tmp = wp_insert_comment([
                                 'comment_post_ID'=>$pid,
                                 'comment_author'=>$who['author'],
                                 'comment_author_email'=>$who['email'],
@@ -1091,12 +1139,18 @@ class ArtistManager {
                                 'comment_parent'=>0,
                                 'user_id'=>0,
                                 'comment_author_IP'=> sprintf('%d.%d.%d.%d', mt_rand(1,223), mt_rand(0,255), mt_rand(0,255), mt_rand(1,254)),
-                                'comment_agent'=>'Mozilla/5.0 (APEX-Premium)',
+                                'comment_agent'=>\ApexOmega\Core\CommentGuardian::fake_agent(),
                                 'comment_date'=>get_date_from_gmt($comment_time_gmt_tmp,'Y-m-d H:i:s'),
                                 'comment_date_gmt'=>$comment_time_gmt_tmp,
                                 'comment_approved'=>1,
                             ]);
-                            wp_update_comment_count($pid);
+                            if ($cid_tmp && !is_wp_error($cid_tmp)) {
+                                add_comment_meta($cid_tmp, '_apex_commentor', 1, true);
+                                add_comment_meta($cid_tmp, '_apex_weight', (int)$w, true);
+                                update_post_meta($pid, \ApexOmega\Core\CommentGuardian::META_LAST, current_time('mysql', true));
+                                wp_update_comment_count($pid);
+                                \ApexOmega\Core\History::log($pid, 'comment', 0, 1, 'reseed_premium_comment', (int)get_current_user_id(), $exec, null, ['author'=>$who['author'], 'weight'=>(int)$w]);
+                            }
                         }
                     }
                 } catch(\Throwable $e){ error_log('[APEX Ω] premium comment fail pid='.$pid.' '.$e->getMessage()); }
@@ -1140,7 +1194,7 @@ class ArtistManager {
     }
 
     // تنوع‌دهی مجدد برای هنرمندی با آثار یکنواخت (مثل علیرضا قربانی 600k یکسان) — فورس بدون cooldown/lower_only
-    public static function reseed_artist_variance(int $term_id, string $taxonomy = ''): array {
+    public static function reseed_artist_variance(int $term_id, string $taxonomy = '', ?int $range_min = null, ?int $range_max = null): array {
         if (!$term_id) return ['success'=>false,'message'=>'شناسه هنرمند نامعتبر'];
         if (!$taxonomy) $taxonomy = self::detect_artist_taxonomy();
         if (!$taxonomy) return ['success'=>false,'message'=>'تاکسونومی هنرمند یافت نشد'];
@@ -1155,7 +1209,7 @@ class ArtistManager {
         $exec = apex_omega_generate_uuid();
         $user_id = get_current_user_id();
         $total = count($ids);
-        $applied=0; $errors=[]; $details=[]; $snapshot_rows=[];
+        $applied=0; $applied_comments=0; $errors=[]; $details=[]; $snapshot_rows=[]; $comment_details=[]; $trend_applied=0;
         $before_views = [];
         foreach($ids as $pid) $before_views[$pid]=(int)get_post_meta($pid,'views',true);
         // اگر وزن پیش‌فرض 20 است، میانگین فعلی را هم در نظر بگیر (600k یکنواخت نباید tier_4 شود)
@@ -1172,9 +1226,22 @@ class ArtistManager {
         $tiers = \ApexOmega\Core\TierManager::get_tiers();
         $tmap=[]; foreach($tiers as $t) $tmap[$t['id']]=$t;
         $tier = $tmap[$tier_id] ?? $tmap['tier_4'];
+        // بازه سفارشی کاربر (اگر انتخاب کرده) — اعتبارسنجی و نرمال‌سازی
+        $has_custom_range = false; $custom_min = null; $custom_max = null;
+        if ($range_min !== null || $range_max !== null) {
+            $cmin = $range_min !== null ? (int)$range_min : 1000;
+            $cmax = $range_max !== null ? (int)$range_max : 12000000;
+            if ($cmin < 1000) $cmin = 1000;
+            if ($cmax > 12000000) $cmax = 12000000;
+            if ($cmin > $cmax) { $tmp=$cmin; $cmin=$cmax; $cmax=$tmp; }
+            // اگر بازه خیلی تنگ (کمتر از 2000) گسترش ده برای تنوع
+            if (($cmax - $cmin) < 2000) $cmax = $cmin + max(5000, (int)($cmin*0.15));
+            $custom_min = $cmin; $custom_max = $cmax; $has_custom_range = true;
+        }
         // برای شکستن یکنواختی، حتی اگر تنوع فعلی وجود دارد، یک offset ترتیبی اضافه کن
         // هر پست با هش ID تنوع دارد، اما اگر همه 600k بودند، guard قبلی آنها را با +1-3% متنوع می‌کند — اینجا عمدا بیشتر تنوع می‌دهیم
         foreach($ids as $idx=>$pid) {
+            $tier_id_post = $tier_id;
             $is_hit = self::is_hit((int)$pid); $is_premium = self::is_in_selected_works((int)$pid);
             // اگر منتخب است، tier را الماس کن — حتی اگر وزن پایین باشد
             $cur_tier = $tier; if ($is_premium) $cur_tier = $tmap['tier_1'] ?? $tier;
@@ -1184,8 +1251,55 @@ class ArtistManager {
             // شکستن یکنواختی: اگر oldها همه یکسان هستند، یک jitter ترتیبی اضافه کن تا دیگر مساوی نمانند
             // برای اولین اجرا، val ممکن است نزدیک old باشد — یک پراکندگی اجباری ترتیبی
             $pidHash = (($pid * 9301 + 49297) % 233280)/233280; // 0-1
-            // اگر old یکنواخت و بالاتر از tier است (و پرمیوم نیست)، تنوع را بر اساس old بساز تا هرگز کم نشود ولی متنوع شود — پرمیوم از generate_values خودش 8-12M می‌گیرد
-            if (!$is_premium && $old_views > 0 && $old_views > (int)$cur_tier['views_max']) {
+            // آهنگ‌های دستهٔ ترند بازهٔ اختصاصی خودشان را دارند (500k-2.8M) و با بقیه قاطی نمی‌شوند
+            $is_trend = function_exists('apex_omega_is_trend_post') && apex_omega_is_trend_post((int)$pid);
+            if ($is_trend) $trend_applied++;
+            $use_range = $has_custom_range || $is_trend;
+            $tb_trend = $is_trend ? apex_omega_trend_band() : null;
+            if ($use_range) {
+                if ($is_trend) {
+                    $rmin = (int)$tb_trend['min']; $rmax = (int)$tb_trend['max'];
+                } else {
+                    $rmin = $custom_min; $rmax = $custom_max;
+                }
+                if ($is_trend) {
+                    // آهنگ ترند: مستقیماً داخل بازهٔ خودش (حتی اگر قبلاً بالاتر از سقف بوده)
+                    $vals['views'] = self::compute_trend_views((int)$pid, (int)$old_views, $tb_trend);
+                }
+                if ($old_views >= $rmax) {
+                    // قدیمی بالاتر از سقف بازه است — نمی‌توانیم کم کنیم، پس فقط افزایش متنوع
+                    $jitter = (mt_rand(-200,200)/10000);
+                    $factor = 0.03 + $pidHash * 0.12 + $jitter;
+                    $factor = max(0.02, $factor);
+                    $vals['views'] = $old_views + (int) round($old_views * $factor);
+                } elseif ($old_views < $rmin) {
+                    // جهش به داخل بازه با تنوع هش
+                    $jitter = (mt_rand(-500,500)/10000) * ($rmax - $rmin) * 0.03;
+                    $vals['views'] = (int) round($rmin + ($rmax - $rmin) * $pidHash + $jitter);
+                    $vals['views'] = max($rmin, min($rmax, $vals['views']));
+                } else {
+                    // داخل بازه است — تنوع با حفظ افزایش حداقل
+                    $minInc = max(3500, (int) round($old_views * (0.02 + $pidHash * 0.05)));
+                    $low = $old_views + $minInc;
+                    if ($low > $rmax) {
+                        $vals['views'] = $low; // بازه تنگ، اجازه خروج جزئی برای حفظ افزایش
+                    } else {
+                        $remaining = $rmax - $low;
+                        $pos = $pidHash * 0.65 + (mt_rand(0,400)/1000) * 0.35;
+                        $vals['views'] = (int) round($low + $remaining * $pos);
+                    }
+                    $vals['views'] = max($low, min($rmax + (int)($old_views*0.08), $vals['views']));
+                }
+                // هماهنگی امتیاز با بازه جدید — tier متناسب با views جدید (برای وزن و پرمیوم)
+                $newTierForRating = $is_premium ? ($tmap['tier_1'] ?? $tier) : self::find_tier_for_views((int)$vals['views'], $tiers);
+                $rating_tier_id = (string)($newTierForRating['id'] ?? 'tier_1');
+                $fresh = \ApexOmega\Core\TierManager::generate_values($newTierForRating, $best, (int)$weight, $is_hit, $pid, $is_premium);
+                $vals['casts'] = $fresh['casts'];
+                $vals['avg'] = $fresh['avg'];
+                $vals['ratings'] = $fresh['ratings'];
+                // متای tier باید با همان سطح امتیاز هماهنگ باشد (نه وزن خام)
+                $tier_id = (string)($newTierForRating['id'] ?? $tier_id);
+            } elseif (!$is_premium && $old_views > 0 && $old_views > (int)$cur_tier['views_max']) {
                 // افزایش متنوع بر اساس old: 3% تا 18% (pidHash) + جیتر رندم کوچک
                 $jitter = (mt_rand(-400,400)/10000); // ±4%
                 $factor = 0.03 + $pidHash * 0.15 + $jitter; // 3% تا 18% ±4% => تقریبا -1% تا 22% (حداقل 2% تضمین)
@@ -1208,7 +1322,8 @@ class ArtistManager {
                 if ($vals['avg'] <= $old_kksr['avg']) $vals['avg'] = min((float)$cur_tier['avg_max'], round($old_kksr['avg']+0.1,1));
                 $vals['ratings'] = round($vals['avg'] * $vals['casts'] / $best * 5, 2);
             }
-            if ($vals['views'] < $old_views) continue; // هرگز کم نکن — اضافی
+            if (!$is_trend && $vals['views'] < $old_views) continue;
+            if ($is_trend && $tb_trend) { $vals['views'] = max((int)$tb_trend['min'], min((int)$tb_trend['max'], (int)$vals['views'])); } // هرگز کم نکن — اضافی
             $detect = \ApexOmega\Core\Adapter_KKSR::detect();
             global $wpdb;
             $lock="apex_tier_{$pid}"; if(!\ApexOmega\Core\Database::acquire_lock($lock, 20)) { $errors[]="پست $pid قفل"; continue; }
@@ -1229,6 +1344,46 @@ class ArtistManager {
                 $wpdb->query('COMMIT');
                 \ApexOmega\Core\History::log($pid,'views',$old_views,$vals['views'],'reseed_variance',$user_id,$exec,null,['tier'=>$tier_id,'weight'=>$weight,'term_id'=>$term_id]);
                 $applied++; $details[]=['post_id'=>$pid,'old'=>$old_views,'new'=>$vals['views']];
+                // ——— هماهنگی کامنت با بازدید/امتیاز جدید (هرگز کم نمی‌شود) ———
+                try {
+                    $cur_comments = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->comments} WHERE comment_post_ID=%d AND comment_approved='1'", $pid));
+                    $target_comments = \ApexOmega\Core\CommentGuardian::calculate_target((int)$vals['views'], (int)$weight, (float)$vals['avg'], $is_premium, (int)$pid);
+                    $cg_settings = \ApexOmega\Core\CommentGuardian::get_settings();
+                    $max_per_post = (int)($cg_settings['max_per_post'] ?? 60);
+                    $target_comments = min($target_comments, $max_per_post);
+                    if ($cur_comments < $target_comments) {
+                        $need = $target_comments - $cur_comments;
+                        $need = max(1, min($need, 14)); // سقف هر تنوع تا 14 کامنت برای جلوگیری از سنگینی
+                        apex_omega_ensure_comments_open((int)$pid);
+                        $artist_name_for_c = $term->name ?? '';
+                        $title_for_c = get_the_title($pid) ?: '';
+                        $inserted_c = 0;
+                        for ($ci=0; $ci<$need; $ci++) {
+                            if ($cur_comments + $inserted_c >= $target_comments) break;
+                            if ($cur_comments + $inserted_c >= $max_per_post) break;
+                            $who = \ApexOmega\Core\CommentGuardian::generate_name();
+                            $c_text = \ApexOmega\Core\CommentGuardian::unique_text($pid, $artist_name_for_c, $title_for_c, (int)$weight, (int)$vals['views'], $is_premium);
+                            if ($c_text === '') continue;
+                            $comment_time_gmt = \ApexOmega\Core\CommentGuardian::comment_time_gmt((int)$pid, 72);
+                            $comment_time = get_date_from_gmt($comment_time_gmt, 'Y-m-d H:i:s');
+                            $fake_ip = mt_rand(1,223).'.'.mt_rand(0,255).'.'.mt_rand(0,255).'.'.mt_rand(1,254);
+                            $cid = wp_insert_comment(['comment_post_ID'=>$pid,'comment_author'=>$who['author'],'comment_author_email'=>$who['email'],'comment_author_url'=>'','comment_content'=>$c_text,'comment_type'=>'','comment_parent'=>0,'user_id'=>0,'comment_author_IP'=>$fake_ip,'comment_agent'=>\ApexOmega\Core\CommentGuardian::fake_agent(),'comment_date'=>$comment_time,'comment_date_gmt'=>$comment_time_gmt,'comment_approved'=>1]);
+                            if ($cid && !is_wp_error($cid)) {
+                                add_comment_meta($cid, '_apex_commentor', 1, true);
+                                add_comment_meta($cid, '_apex_weight', (int)$weight, true);
+                                wp_update_comment_count($pid);
+                                $inserted_c++;
+                                \ApexOmega\Core\History::log($pid,'comment',$cur_comments,$cur_comments+$inserted_c,'reseed_comment_sync',$user_id,$exec,null,['author'=>$who['author'],'weight'=>$weight,'target'=>$target_comments]);
+                            }
+                            usleep(15000);
+                        }
+                        if ($inserted_c > 0) {
+                            update_post_meta($pid, \ApexOmega\Core\CommentGuardian::META_LAST, current_time('mysql', true));
+                            $applied_comments += $inserted_c;
+                            $comment_details[] = ['post_id'=>$pid,'before'=>$cur_comments,'added'=>$inserted_c,'after'=>$cur_comments+$inserted_c,'target'=>$target_comments];
+                        }
+                    }
+                } catch (\Throwable $ce) { $errors[] = "کامنت پست $pid: ".$ce->getMessage(); }
             } catch(\Throwable $e){ $wpdb->query('ROLLBACK'); $errors[]="پست $pid: ".$e->getMessage(); }
             \ApexOmega\Core\Database::release_lock($lock);
         }
@@ -1236,9 +1391,423 @@ class ArtistManager {
             try { \ApexOmega\Core\Database::create_snapshot($exec,$user_id,[],['artist_term'=>$term_id,'reseed'=>true],$total,$applied,$snapshot_rows); } catch(\Throwable $e){}
             update_option(\ApexOmega\Core\TierManager::OPTION_LAST_DISTRIBUTION, ['counts'=>[],'filters'=>['artist_term'=>$term_id],'applied'=>$applied,'exec'=>$exec,'at'=>current_time('mysql',true),'errors'=>$errors,'reseed'=>true], false);
         }
-        return ['success'=>true,'applied'=>$applied,'total'=>$total,'execution_id'=>$exec,'errors'=>$errors,'details'=>$details,'message'=> $applied ? "✅ تنوع‌دهی انجام شد: {$applied} آهنگ «{$term->name}» از {$total} — از 600k یکسان به بازه متنوع (هرگز کم نشد)" : 'هیچ تغییری اعمال نشد (همه قفل یا قبلا متنوع)'];
+        $msg_extra = '';
+        if ($has_custom_range) $msg_extra = " — بازه ".number_format_i18n($custom_min)." تا ".number_format_i18n($custom_max);
+        if ($trend_applied > 0 && function_exists('apex_omega_trend_message')) $msg_extra .= apex_omega_trend_message($trend_applied);
+        $comment_msg = $applied_comments ? " + {$applied_comments} کامنت هماهنگ" : '';
+        return ['success'=>true,'applied'=>$applied,'applied_comments'=>$applied_comments,'total'=>$total,'execution_id'=>$exec,'errors'=>$errors,'details'=>$details,'comment_details'=>$comment_details,'custom_range'=> $has_custom_range ? ['min'=>$custom_min,'max'=>$custom_max] : null, 'trend_count'=>$trend_applied,'message'=> $applied ? "✅ تنوع‌دهی انجام شد: {$applied} آهنگ «{$term->name}» از {$total}{$msg_extra} — بازدید و امتیاز{$comment_msg} هماهنگ شد (هرگز کم نشد)" : 'هیچ تغییری اعمال نشد (همه قفل یا قبلا متنوع)'];
     }
 
+
+
+    /**
+     * بازدید داخل بازهٔ ترند (۵۰۰k–۲.۸M).
+     * آهنگ‌هایی که بالاتر از سقف ترند هستند به داخل بازه برگردانده می‌شوند (کاهش هدفمند فقط برای همین دسته).
+     * بقیه فقط افزایش متنوع می‌گیرند.
+     */
+    private static function compute_trend_views(int $pid, int $old_views, array $band): int {
+        $rmin = (int)$band['min']; $rmax = (int)$band['max'];
+        $h = (($pid * 9301 + 49297) % 233280) / 233280;
+        if ($old_views > $rmax) {
+            // بالاتر از سقف: برگشت به ۲ تا ۱۰ درصد زیر سقف (۲.۵۲M تا ۲.۷۴M)
+            $cut = 0.02 + $h * 0.08;
+            $v = (int) round($rmax - (($rmax - $rmin) * $cut));
+            return max($rmin, min($rmax, $v));
+        }
+        if ($old_views >= (int)round($rmax * 0.97)) {
+            // نزدیک سقف: همان مقدار، یا رشد بسیار ریز تا سقف
+            $head = $rmax - $old_views;
+            if ($head <= 1000) return $old_views;
+            return $old_views + (int) round($head * (0.2 + $h * 0.5));
+        }
+        if ($old_views < $rmin) {
+            $jitter = (mt_rand(-500, 500) / 10000) * ($rmax - $rmin) * 0.03;
+            $v = (int) round($rmin + ($rmax - $rmin) * $h + $jitter);
+            return max($rmin, min($rmax, $v));
+        }
+        $inc = max(5000, (int) round($old_views * (0.02 + $h * 0.05)));
+        $low = $old_views + $inc;
+        if ($low >= $rmax) return $old_views;
+        $v = (int) round($low + ($rmax - $low) * ($h * 0.6 + mt_rand(0, 300) / 1000 * 0.4));
+        return max($low, min($rmax, $v));
+    }
+
+    /** همهٔ آهنگ‌های دستهٔ «ترند» (برای همگام‌سازی یک‌جا) */
+    public static function get_trend_post_ids(): array {
+        if (!function_exists('apex_omega_trend_terms')) return [];
+        $terms = apex_omega_trend_terms();
+        if (!$terms) return [];
+        $tax_query = ['relation' => 'OR'];
+        foreach (['category', 'post_tag'] as $tax) {
+            if (taxonomy_exists($tax)) $tax_query[] = ['taxonomy' => $tax, 'field' => 'term_id', 'terms' => $terms];
+        }
+        if (count($tax_query) < 2) return [];
+        $q = new \WP_Query([
+            'post_type' => 'post', 'post_status' => 'publish', 'posts_per_page' => 2000,
+            'fields' => 'ids', 'no_found_rows' => true, 'tax_query' => $tax_query,
+        ]);
+        return $q->posts ?: [];
+    }
+
+    // ── Job chunked برای تنوع‌دهی هنرمند — جلوگیری از 503 (تقسیم‌بندی + درصد) ──
+    public static function start_reseed_job(int $term_id, string $taxonomy = '', ?int $range_min = null, ?int $range_max = null, int $chunk_size = 15, bool $trend_mode = false): array {
+        if (function_exists('set_time_limit')) @set_time_limit(90);
+        if ($trend_mode) {
+            // حالت «همهٔ آهنگ‌های ترند» — بدون نیاز به انتخاب هنرمند
+            $ids = self::get_trend_post_ids();
+            if (empty($ids)) return ['success'=>false,'message'=>'هیچ آهنگی در دستهٔ ترند پیدا نشد'];
+            $term = (object)['name'=>'آهنگ‌های ترند','count'=>count($ids)];
+            $taxonomy = '';
+            $term_id = 0;
+            $weight = 76; // ترند: خوانندهٔ شناخته‌شده
+            $best = (int) get_option('kksr_stars', 5); if($best<1) $best=5;
+            $before_views = [];
+            foreach($ids as $pid) $before_views[$pid]=(int)get_post_meta($pid,'views',true);
+            $tier_id = self::weight_to_tier_hint($weight);
+            $tiers = \ApexOmega\Core\TierManager::get_tiers();
+            $tmap=[]; foreach($tiers as $t) $tmap[$t['id']]=$t;
+            $tier = $tmap[$tier_id] ?? $tmap['tier_4'];
+            $has_custom_range = false; $custom_min=null; $custom_max=null;
+            $flat=[]; $trend_count=0;
+            $tb = apex_omega_trend_band();
+            foreach($ids as $pid) {
+                $is_hit = self::is_hit((int)$pid); $is_premium = self::is_in_selected_works((int)$pid);
+                $cur_tier = $is_premium ? ($tmap['tier_1'] ?? $tier) : $tier;
+                $vals = \ApexOmega\Core\TierManager::generate_values($cur_tier, $best, (int)$weight, $is_hit, $pid, $is_premium);
+                $old_views = $before_views[$pid] ?? 0;
+                $old_kksr = \ApexOmega\Core\Adapter_KKSR::get_stats($pid);
+                $rmin = (int)$tb['min']; $rmax = (int)$tb['max'];
+                $vals['views'] = self::compute_trend_views((int)$pid, (int)$old_views, $tb);
+                // امتیاز هماهنگ با بازهٔ ترند
+                $newTierForRating = $is_premium ? ($tmap['tier_1'] ?? $tier) : self::find_tier_for_views((int)$vals['views'], $tiers);
+                $fresh = \ApexOmega\Core\TierManager::generate_values($newTierForRating, $best, (int)$weight, $is_hit, $pid, $is_premium);
+                $rating_tier_id = (string)($newTierForRating['id'] ?? 'tier_1');
+                $vals['casts'] = $fresh['casts']; $vals['avg'] = $fresh['avg']; $vals['ratings'] = $fresh['ratings'];
+                // views اجازهٔ کاهش هدفمند دارد (فقط برای برگرداندن به بازهٔ ترند) — امتیاز هرگز کم نمی‌شود
+                $guarded = apex_omega_guard_stats(['casts'=>$old_kksr['casts'],'avg'=>$old_kksr['avg'],'ratings'=>$old_kksr['ratings'],'views'=>$vals['views']],
+                    ['casts'=>$vals['casts'],'avg'=>$vals['avg'],'ratings'=>$vals['ratings'],'views'=>$vals['views']], false, $pid);
+                $vals['casts']=$guarded['casts']; $vals['avg']=$guarded['avg']; $vals['ratings']=$guarded['ratings'];
+                if ($vals['views'] < $rmin || $vals['views'] > $rmax) { $vals['views'] = max($rmin, min($rmax, (int)$vals['views'])); }
+                $flat[] = [
+                    'post_id'=>$pid,
+                    'post_title'=>get_the_title($pid) ?: (string)$pid,
+                    'tier_id'=>$rating_tier_id,
+                    'weight'=>$weight, 'is_hit'=>$is_hit, 'is_premium'=>$is_premium,
+                    'old_views'=>$old_views, 'new_views'=>$vals['views'],
+                    'old_casts'=>$old_kksr['casts'], 'old_avg'=>$old_kksr['avg'], 'old_ratings'=>$old_kksr['ratings'],
+                    'new_casts'=>$vals['casts'], 'new_avg'=>$vals['avg'], 'new_ratings'=>$vals['ratings'],
+                    'best'=>$best,
+                ];
+                $trend_count++;
+            }
+            if (empty($flat)) return ['success'=>false,'message'=>'هیچ آهنگ ترندی برای همگام‌سازی آماده نشد'];
+            $exec = apex_omega_generate_uuid();
+            $total = count($flat);
+            $chunk_size = max(5, min(50, $chunk_size));
+            $filters = ['trend_mode'=>true,'range_min'=>$tb['min'],'range_max'=>$tb['max'],'term_name'=>'آهنگ‌های ترند'];
+            \ApexOmega\Core\Database::create_job($exec, get_current_user_id(), [], $filters, $flat, $total, $chunk_size);
+            return ['success'=>true,'execution_id'=>$exec,'total'=>$total,'chunk_size'=>$chunk_size,'term_name'=>'آهنگ‌های ترند','trend_count'=>$trend_count,
+                'message'=>'کار همگام‌سازی ترند ایجاد شد — '.$total.' آهنگ (بازهٔ '.number_format_i18n($tb['min']).' تا '.number_format_i18n($tb['max']).')'];
+        }
+        if (!$term_id) return ['success'=>false,'message'=>'شناسه هنرمند نامعتبر'];
+        if (!$taxonomy) $taxonomy = self::detect_artist_taxonomy();
+        if (!$taxonomy) return ['success'=>false,'message'=>'تاکسونومی هنرمند یافت نشد'];
+        $term = get_term($term_id, $taxonomy);
+        if (!$term || is_wp_error($term)) return ['success'=>false,'message'=>'هنرمند یافت نشد'];
+        $q = new \WP_Query(['post_type'=>'post','post_status'=>'publish','posts_per_page'=>2000,'fields'=>'ids','no_found_rows'=>true,'tax_query'=>[['taxonomy'=>$taxonomy,'field'=>'term_id','terms'=>$term_id]]]);
+        $ids = $q->posts ?: [];
+        if (empty($ids)) return ['success'=>false,'message'=>'این هنرمند هیچ آهنگی ندارد (ترم خالی)'];
+        $weight = (int)(get_option(self::OPTION_WEIGHTS, [])[$term_id] ?? 20);
+        $best = (int) get_option('kksr_stars', 5); if($best<1) $best=5;
+        $before_views = [];
+        foreach($ids as $pid) $before_views[$pid]=(int)get_post_meta($pid,'views',true);
+        if ($weight === 20) {
+            $avg_old = count($ids) ? array_sum($before_views)/max(1,count($ids)) : 0;
+            if ($avg_old >= 800000) $weight = 82;
+            elseif ($avg_old >= 500000) $weight = 76;
+            elseif ($avg_old >= 200000) $weight = 65;
+            elseif ($avg_old >= 80000) $weight = 55;
+            elseif ($avg_old >= 30000) $weight = 42;
+            else $weight = max(55, min(85, 50 + (int)($term->count / 5)));
+        }
+        $tier_id = self::weight_to_tier_hint($weight);
+        $tiers = \ApexOmega\Core\TierManager::get_tiers();
+        $tmap=[]; foreach($tiers as $t) $tmap[$t['id']]=$t;
+        $tier = $tmap[$tier_id] ?? $tmap['tier_4'];
+        // بازه سفارشی
+        $has_custom_range = false; $custom_min=null; $custom_max=null;
+        if ($range_min !== null || $range_max !== null) {
+            $cmin = $range_min !== null ? (int)$range_min : 1000;
+            $cmax = $range_max !== null ? (int)$range_max : 12000000;
+            if ($cmin < 1000) $cmin = 1000;
+            if ($cmax > 12000000) $cmax = 12000000;
+            if ($cmin > $cmax) { $tmp=$cmin; $cmin=$cmax; $cmax=$tmp; }
+            if (($cmax - $cmin) < 2000) $cmax = $cmin + max(5000, (int)($cmin*0.15));
+            $custom_min=$cmin; $custom_max=$cmax; $has_custom_range=true;
+        }
+        $flat=[]; $trend_count=0;
+        foreach($ids as $pid) {
+            $is_hit = self::is_hit((int)$pid); $is_premium = self::is_in_selected_works((int)$pid);
+            $cur_tier = $tier; if ($is_premium) $cur_tier = $tmap['tier_1'] ?? $tier;
+            $vals = \ApexOmega\Core\TierManager::generate_values($cur_tier, $best, (int)$weight, $is_hit, $pid, $is_premium);
+            $old_views = $before_views[$pid] ?? 0;
+            $old_kksr = \ApexOmega\Core\Adapter_KKSR::get_stats($pid);
+            $pidHash = (($pid * 9301 + 49297) % 233280)/233280;
+            // آهنگ ترند: بازهٔ اختصاصی ترند، مستقل از بقیهٔ آثار همین هنرمند
+            $is_trend = function_exists('apex_omega_is_trend_post') && apex_omega_is_trend_post((int)$pid);
+            if ($is_trend) $trend_count++;
+            if ($is_trend || $has_custom_range) {
+                if ($is_trend) {
+                    $tb = apex_omega_trend_band();
+                    $rmin = (int)$tb['min']; $rmax = (int)$tb['max'];
+                } else {
+                    $rmin=$custom_min; $rmax=$custom_max;
+                }
+                if ($old_views >= $rmax) {
+                    $jitter=(mt_rand(-200,200)/10000);
+                    $factor=0.03 + $pidHash * 0.12 + $jitter; $factor=max(0.02,$factor);
+                    $vals['views']=$old_views + (int)round($old_views * $factor);
+                } elseif ($old_views < $rmin) {
+                    $jitter=(mt_rand(-500,500)/10000) * ($rmax - $rmin) * 0.03;
+                    $vals['views']=(int)round($rmin + ($rmax - $rmin) * $pidHash + $jitter);
+                    $vals['views']=max($rmin,min($rmax,$vals['views']));
+                } else {
+                    $minInc=max(3500,(int)round($old_views * (0.02 + $pidHash * 0.05)));
+                    $low=$old_views + $minInc;
+                    if ($low > $rmax) $vals['views']=$low;
+                    else {
+                        $remaining=$rmax - $low;
+                        $pos=$pidHash * 0.65 + (mt_rand(0,400)/1000) * 0.35;
+                        $vals['views']=(int)round($low + $remaining * $pos);
+                    }
+                    $vals['views']=max($low,min($rmax + (int)($old_views*0.08),$vals['views']));
+                }
+                $newTierForRating = $is_premium ? ($tmap['tier_1'] ?? $tier) : self::find_tier_for_views((int)$vals['views'],$tiers);
+                $fresh=\ApexOmega\Core\TierManager::generate_values($newTierForRating,$best,(int)$weight,$is_hit,$pid,$is_premium);
+                $vals['casts']=$fresh['casts']; $vals['avg']=$fresh['avg']; $vals['ratings']=$fresh['ratings'];
+            } elseif (!$is_premium && $old_views > 0 && $old_views > (int)$cur_tier['views_max']) {
+                $jitter=(mt_rand(-400,400)/10000);
+                $factor=0.03 + $pidHash * 0.15 + $jitter; $factor=max(0.02,$factor);
+                $vals['views']=$old_views + (int)round($old_views * $factor);
+            } else {
+                $spread=(int)round($cur_tier['views_max'] - $cur_tier['views_min']);
+                $forcedVar=(int)round(($pidHash - 0.5) * $spread * 0.30);
+                $vals['views']=max($vals['views'],$vals['views'] + $forcedVar);
+            }
+            $guarded=apex_omega_guard_stats(
+                ['casts'=>$old_kksr['casts'],'avg'=>$old_kksr['avg'],'ratings'=>$old_kksr['ratings'],'views'=>$is_trend ? $vals['views'] : $old_views],
+                ['casts'=>$vals['casts'],'avg'=>$vals['avg'],'ratings'=>$vals['ratings'],'views'=>$vals['views']],
+                false, $pid
+            );
+            $vals['casts']=$guarded['casts']; $vals['avg']=$guarded['avg']; $vals['ratings']=$guarded['ratings']; $vals['views']=$guarded['views'];
+            if ($vals['views'] === $old_views) {
+                $minInc=(int)round($old_views * (0.025 + $pidHash * 0.08));
+                $vals['views']=$old_views + max(3500,$minInc);
+                if ($vals['casts'] <= $old_kksr['casts']) $vals['casts']=$old_kksr['casts'] + (int)round($pidHash*8)+1;
+                if ($vals['avg'] <= $old_kksr['avg']) $vals['avg']=min((float)$cur_tier['avg_max'], round($old_kksr['avg']+0.1,1));
+                $vals['ratings']=round($vals['avg'] * $vals['casts'] / $best * 5, 2);
+            }
+            if ($vals['views'] < $old_views) continue;
+            $flat[]=[
+                'post_id'=>$pid,
+                'post_title'=>get_the_title($pid)?: (string)$pid,
+                'tier_id'=>$tier_id_post,
+                'weight'=>$weight,
+                'is_hit'=>$is_hit,
+                'is_premium'=>$is_premium,
+                'old_views'=>$old_views,
+                'new_views'=>$vals['views'],
+                'old_casts'=>$old_kksr['casts'],
+                'old_avg'=>$old_kksr['avg'],
+                'old_ratings'=>$old_kksr['ratings'],
+                'new_casts'=>$vals['casts'],
+                'new_avg'=>$vals['avg'],
+                'new_ratings'=>$vals['ratings'],
+                'best'=>$best,
+            ];
+        }
+        if (empty($flat)) return ['success'=>false,'message'=>'هیچ آهنگی برای تنوع‌دهی آماده نشد (همه قفل یا هرگز کم نشدن)'];
+        $exec=apex_omega_generate_uuid();
+        $user_id=get_current_user_id();
+        $total=count($flat);
+        $chunk_size=max(5,min(50,$chunk_size));
+        $filters=['artist_term'=>$term_id,'taxonomy'=>$taxonomy,'range_min'=>$range_min,'range_max'=>$range_max,'term_name'=>$term->name];
+        $counts=[];
+        \ApexOmega\Core\Database::create_job($exec,$user_id,$counts,$filters,$flat,$total,$chunk_size);
+        if (class_exists('\\ApexOmega\\Core\\QueueWorker')) { try { \ApexOmega\Core\QueueWorker::enqueue('reseed_artist',['execution_id'=>$exec,'total'=>$total],10);} catch(\Throwable $e){} }
+        return ['success'=>true,'execution_id'=>$exec,'total'=>$total,'chunk_size'=>$chunk_size,'term_name'=>$term->name,'message'=>'کار تنوع‌دهی ایجاد شد — '.$total.' آهنگ در صف'
+            . (($trend_count > 0 && function_exists('apex_omega_trend_message')) ? apex_omega_trend_message($trend_count) : ''),'has_custom_range'=>$has_custom_range,'custom_range'=>$has_custom_range?['min'=>$custom_min,'max'=>$custom_max]:null,'trend_count'=>$trend_count];
+    }
+
+    public static function process_reseed_chunk(string $execution_id, int $chunk_size = 0): array {
+        // 2.2.33: نگهبان حافظه — روی این سایت Fatal «Allowed memory size exhausted»
+        // در class-wpdb.php ثبت شده؛ یعنی یک sweep بزرگ، حافظه را تمام کرده بود.
+        $hot = \ApexOmega\Core\Trace::raise_memory(512);
+        \ApexOmega\Core\Trace::log('artist-chunk:start', ['exec' => $execution_id, 'mem' => \ApexOmega\Core\Trace::memory_used_mb()]);
+        // در sweepهای بزرگ، نوشتن «تاریخچهٔ متای هر پست» لازم نیست و فقط حافظه/کوئری می‌خورد
+        $GLOBALS['apex_history_meta_off'] = true;
+        // 2.2.34: تاریخچه برای sweep بزرگ در حافظه بافر و یک‌جا درج می‌شود
+        $GLOBALS['apex_history_bulk'] = true;
+        register_shutdown_function(function () {
+            if (!empty($GLOBALS['apex_history_buf'])) \ApexOmega\Core\History::flush_bulk_buffer();
+        });
+        register_shutdown_function(function () { $GLOBALS['apex_history_meta_off'] = false; });
+
+        $job=\ApexOmega\Core\Database::get_job($execution_id);
+        if (!$job) return ['success'=>false,'message'=>'کار یافت نشد'];
+        if (in_array($job['status'],['done','failed'],true) && (int)$job['processed'] >= (int)$job['total']) return ['success'=>true,'status'=>'done','processed'=>(int)$job['processed'],'total'=>(int)$job['total'],'message'=>'کار قبلا کامل شده'];
+        $chunk_size=$chunk_size>0?$chunk_size:(int)$job['chunk_size'];
+        $chunk_size=max(5,min(50,$chunk_size));
+        $payload=json_decode($job['payload_json'],true);
+        if (!is_array($payload)) return ['success'=>false,'message'=>'payload نامعتبر'];
+        $total=(int)$job['total']; $processed=(int)$job['processed'];
+        if ($processed >= $total){ \ApexOmega\Core\Database::update_job_progress($execution_id,$total,'done'); return ['success'=>true,'status'=>'done','processed'=>$total,'total'=>$total]; }
+        $lock_key='apex_job_'.$execution_id;
+        if (!\ApexOmega\Core\Database::acquire_lock($lock_key,120)) return ['success'=>false,'message'=>'کار دیگری در حال پردازش است','retry_after'=>5];
+        $job=\ApexOmega\Core\Database::get_job($execution_id); $processed=(int)$job['processed'];
+        $slice=array_slice($payload,$processed,$chunk_size);
+        if(empty($slice)){ \ApexOmega\Core\Database::release_lock($lock_key); \ApexOmega\Core\Database::update_job_progress($execution_id,$total,'done'); return ['success'=>true,'status'=>'done','processed'=>$total,'total'=>$total]; }
+        $filters=json_decode($job['filters_json'],true)?:[];
+        $term_id=(int)($filters['artist_term'] ?? 0);
+        $applied=0; $applied_comments=0; $errors=[]; $snapshot_rows=[]; $comment_details=[];
+        global $wpdb;
+        $best_global=(int)get_option('kksr_stars',5); if($best_global<1) $best_global=5;
+        foreach($slice as $item){
+            // 2.2.33: اگر حافظه به آستانهٔ خطر رسید، همین‌جا توقف کن (بقیه در چانک بعدی)
+            if ($hot > 0 && memory_get_usage(true) >= $hot) {
+                \ApexOmega\Core\Trace::log('artist-chunk:mem-stop', ['done' => $applied, 'mem' => \ApexOmega\Core\Trace::memory_used_mb()]);
+                $GLOBALS['apex_chunk_mem_stop'] = true;
+                break;
+            }
+            $pid=(int)$item['post_id']; $tier_id=$item['tier_id'];
+            if(!get_post($pid)){ $errors[]="پست $pid یافت نشد"; continue; }
+            $plock="apex_tier_{$pid}";
+            if(!\ApexOmega\Core\Database::acquire_lock($plock,20)){ $errors[]="پست $pid قفل است"; continue; }
+            $old_views=(int)get_post_meta($pid,'views',true);
+            $is_trend_item = function_exists('apex_omega_is_trend_post') && apex_omega_is_trend_post((int)$pid);
+            // اگر کسی همزمان تغییر داده و الان بیشتر از new_views است، هرگز کم نکن
+            // (به‌جز آهنگ ترند که برای برگشت به بازهٔ ۵۰۰k–۲.۸M کاهش هدفمند مجاز است)
+            if (!$is_trend_item && $old_views > (int)$item['new_views']) {
+                $guarded=apex_omega_guard_stats(['casts'=>$item['old_casts'],'avg'=>$item['old_avg'],'ratings'=>$item['old_ratings'],'views'=>$old_views], ['casts'=>$item['new_casts'],'avg'=>$item['new_avg'],'ratings'=>$item['new_ratings'],'views'=>$item['new_views']], false, $pid);
+                if ($guarded['views'] <= $old_views) { \ApexOmega\Core\Database::release_lock($plock); continue; }
+                $item['new_views']=$guarded['views']; $item['new_casts']=$guarded['casts']; $item['new_avg']=$guarded['avg']; $item['new_ratings']=$guarded['ratings'];
+            }
+            $detect=\ApexOmega\Core\Adapter_KKSR::detect();
+            $wpdb->query('START TRANSACTION');
+            try {
+                update_post_meta($pid,\ApexOmega\Core\Adapter_Views::META_KEY,(int)$item['new_views']);
+                $rv=get_post_meta($pid,'_apex_real_views',true); if($rv===''){ update_post_meta($pid,'_apex_real_views',$old_views); update_post_meta($pid,'_apex_real_views_captured_at', current_time('mysql',true));}
+                update_post_meta($pid,'_apex_managed_views',(int)$item['new_views']);
+                update_post_meta($pid,'_apex_views_last_source','reseed_variance');
+                update_post_meta($pid,'_apex_views_last_exec',$execution_id);
+                update_post_meta($pid,$detect['meta_casts'],(int)$item['new_casts']);
+                update_post_meta($pid,$detect['meta_ratings'],(float)$item['new_ratings']);
+                update_post_meta($pid,$detect['meta_avg'],(float)$item['new_avg']);
+                update_post_meta($pid,\ApexOmega\Core\TierManager::META_TIER,$tier_id);
+                update_post_meta($pid,'_apex_tier_applied_at', current_time('mysql',true));
+                wp_cache_delete($pid,'post_meta');
+                $snapshot_rows[]=['post_id'=>$pid,'post_title'=>mb_substr((string)($item['post_title'] ?? $pid), 0, 120),'tier'=>$tier_id,'old_views'=>$old_views,'new_views'=>$item['new_views'],'old_casts'=>$item['old_casts'],'old_avg'=>$item['old_avg'],'old_ratings'=>$item['old_ratings'],'best'=>$item['best'],'new_casts'=>$item['new_casts'],'new_avg'=>$item['new_avg'],'new_ratings'=>$item['new_ratings']];
+                $wpdb->query('COMMIT');
+                \ApexOmega\Core\History::log($pid,'views',$old_views,$item['new_views'],'reseed_variance',(int)$job['user_id'],$execution_id,null,['tier'=>$tier_id,'weight'=>$item['weight'],'term_id'=>$term_id,'chunked'=>true]);
+                $applied++;
+            } catch(\Throwable $e){ $wpdb->query('ROLLBACK'); $errors[]="پست $pid: ".$e->getMessage(); \ApexOmega\Core\Database::release_lock($plock); continue; }
+            \ApexOmega\Core\Database::release_lock($plock);
+            // ——— کامنت هماهنگ (هرگز کم نمی‌شود) ———
+            try {
+                $cur_comments=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->comments} WHERE comment_post_ID=%d AND comment_approved='1'",$pid));
+                $weight_for_c=(int)($item['weight'] ?? 20);
+                $is_premium_c=!empty($item['is_premium']);
+                $target_comments=\ApexOmega\Core\CommentGuardian::calculate_target((int)$item['new_views'],$weight_for_c,(float)$item['new_avg'],$is_premium_c,(int)$pid);
+                $cg_settings=\ApexOmega\Core\CommentGuardian::get_settings(); $max_per_post=(int)($cg_settings['max_per_post'] ?? 60);
+                $target_comments=min($target_comments,$max_per_post);
+                if ($cur_comments < $target_comments) {
+                    $need=$target_comments - $cur_comments; $need=max(1,min($need,14));
+                    apex_omega_ensure_comments_open((int)$pid);
+                    // در حالت ترند، نام خواننده باید از خود همان آهنگ بیاید (نه اسم دسته)
+                    $artist_name_for_c = !empty($filters['trend_mode'])
+                        ? \ApexOmega\Core\CommentGuardian::get_primary_artist((int)$pid)
+                        : ($filters['term_name'] ?? '');
+                    $title_for_c=get_the_title($pid)?:'';
+                    $inserted_c=0;
+                    for($ci=0;$ci<$need;$ci++){
+                        if ($cur_comments + $inserted_c >= $target_comments) break;
+                        if ($cur_comments + $inserted_c >= $max_per_post) break;
+                        $who=\ApexOmega\Core\CommentGuardian::generate_name();
+                        $c_text=\ApexOmega\Core\CommentGuardian::unique_text($pid,$artist_name_for_c,$title_for_c,$weight_for_c,(int)$item['new_views'],$is_premium_c);
+                        if ($c_text === '') continue;
+                        $comment_time_gmt=\ApexOmega\Core\CommentGuardian::comment_time_gmt((int)$pid, 72);
+                        $comment_time=get_date_from_gmt($comment_time_gmt,'Y-m-d H:i:s');
+                        $fake_ip=mt_rand(1,223).'.'.mt_rand(0,255).'.'.mt_rand(0,255).'.'.mt_rand(1,254);
+                        $cid=wp_insert_comment(['comment_post_ID'=>$pid,'comment_author'=>$who['author'],'comment_author_email'=>$who['email'],'comment_author_url'=>'','comment_content'=>$c_text,'comment_type'=>'','comment_parent'=>0,'user_id'=>0,'comment_author_IP'=>$fake_ip,'comment_agent'=>\ApexOmega\Core\CommentGuardian::fake_agent(),'comment_date'=>$comment_time,'comment_date_gmt'=>$comment_time_gmt,'comment_approved'=>1]);
+                        if ($cid && !is_wp_error($cid)) {
+                            add_comment_meta($cid,'_apex_commentor',1,true);
+                            add_comment_meta($cid,'_apex_weight',$weight_for_c,true);
+                            wp_update_comment_count($pid);
+                            $inserted_c++;
+                            \ApexOmega\Core\History::log($pid,'comment',$cur_comments,$cur_comments+$inserted_c,'reseed_comment_sync',(int)$job['user_id'],$execution_id,null,['author'=>$who['author'],'weight'=>$weight_for_c,'target'=>$target_comments]);
+                        }
+                        usleep(12000);
+                    }
+                    if ($inserted_c>0){
+                        update_post_meta($pid,\ApexOmega\Core\CommentGuardian::META_LAST, current_time('mysql',true));
+                        $applied_comments+=$inserted_c;
+                        $comment_details[]=['post_id'=>$pid,'before'=>$cur_comments,'added'=>$inserted_c,'after'=>$cur_comments+$inserted_c,'target'=>$target_comments];
+                    }
+                }
+            } catch(\Throwable $ce){ $errors[]="کامنت پست $pid: ".$ce->getMessage(); }
+        }
+        $new_processed=$processed+$applied;
+        $opt_key='apex_job_snapshot_'.$execution_id;
+        // 2.2.34: اسنپ‌شات را به‌جای خواندن/بازنویسی کامل آرایه در هر چانک،
+        // «افزایشی» ذخیره می‌کنیم؛ خواندن آرایهٔ چند-هزارتایی در هر چانک منبع
+        // اصلی همان Fatal «Allowed memory size exhausted» در wpdb بود.
+        $acc_chunk_key = $opt_key . '_chunk_' . $processed;
+        update_option($acc_chunk_key, $snapshot_rows, false);
+        $acc = $snapshot_rows; // برای بخش‌هایی که بعداً در همین تابع از $acc استفاده می‌کنند
+        $opt_c_key='apex_job_comments_'.$execution_id;
+        $acc_c=get_option($opt_c_key,[]); if(!is_array($acc_c)) $acc_c=[]; $acc_c=array_merge($acc_c,$comment_details); update_option($opt_c_key,$acc_c,false);
+        // ذخیره کامنت کانتر موقت
+        $opt_cnt_key='apex_job_applied_comments_'.$execution_id;
+        $prev_cnt=(int)get_option($opt_cnt_key,0); update_option($opt_cnt_key,$prev_cnt+$applied_comments,false);
+        if($applied===0 && !empty($errors) && count($slice)===count($errors)){ \ApexOmega\Core\Database::increment_job_retry($execution_id); \ApexOmega\Core\Database::release_lock($lock_key); return ['success'=>false,'message'=>'خطا chunk: '.implode(' | ',array_slice($errors,0,3)),'errors'=>$errors,'processed'=>$processed,'total'=>$total,'retry'=>true]; }
+        $is_done=($new_processed >= $total);
+        \ApexOmega\Core\Database::update_job_progress($execution_id,$new_processed,$is_done?'done':'running');
+        \ApexOmega\Core\Database::release_lock($lock_key);
+        if($is_done){
+            try {
+                $counts=json_decode($job['counts_json'],true)?:[];
+                $filters_done=json_decode($job['filters_json'],true)?:[];
+                $all_comments=(int)get_option($opt_cnt_key,0);
+                $acc_final = self::collect_snapshot_chunks($execution_id, $opt_key, $total);
+                \ApexOmega\Core\Database::create_snapshot($execution_id,(int)$job['user_id'],$counts,$filters_done,$total,$new_processed,$acc_final);
+                delete_option($opt_key); delete_option($opt_c_key); delete_option($opt_cnt_key);
+                update_option(\ApexOmega\Core\TierManager::OPTION_LAST_DISTRIBUTION,['counts'=>$counts,'filters'=>$filters_done,'applied'=>$new_processed,'applied_comments'=>$all_comments,'exec'=>$execution_id,'at'=>current_time('mysql',true),'errors'=>$errors,'chunked'=>true,'reseed'=>true],false);
+            } catch(\Throwable $e){ error_log('[APEX Ω] reseed chunk snapshot fail '.$e->getMessage()); }
+        }
+        $total_comments_sofar=(int)get_option($opt_cnt_key,0);
+        // اگر done، مقدار نهایی را دوباره بخوان
+        if($is_done){
+            // بعد از delete دیگر صفر می‌شود، پس از job progress بخوان
+            $total_comments_sofar = $total_comments_sofar ?: (int)get_option('apex_job_applied_comments_'.$execution_id,0);
+        }
+        return ['success'=>true,'status'=>$is_done?'done':'running','processed'=>$new_processed,'total'=>$total,'applied_in_chunk'=>$applied,'applied_comments_in_chunk'=>$applied_comments,'total_applied_comments'=>$total_comments_sofar,'errors'=>$errors,'remaining'=>$total-$new_processed,'percent'=>$total?round($new_processed/$total*100,1):0,'term_name'=>$filters['term_name'] ?? ''];
+    }
+
+
+    /** 2.2.34: جمع‌کردن اسنپ‌شات از چانک‌های جدا (بدون نگه‌داشتن یک آرایهٔ چند-هزارتایی در حافظه) */
+    private static function collect_snapshot_chunks(string $execution_id, string $opt_key, int $total): array {
+        $rows = [];
+        global $wpdb;
+        $like = $wpdb->esc_like($opt_key . '_chunk_') . '%';
+        $names = $wpdb->get_col($wpdb->prepare("SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $like)) ?: [];
+        sort($names);
+        foreach ($names as $name) {
+            $part = get_option($name, []);
+            if (is_array($part) && $part) $rows = array_merge($rows, $part);
+            delete_option($name);
+        }
+        return $rows;
+    }
 
     // ── v2.2.0: مدیریت هیت‌ها (معروف‌ترین آثار) ──
     public static function get_hit_posts(int $limit = 100): array {
