@@ -6,6 +6,24 @@ if (!defined('ABSPATH')) exit;
 class AI_Helper {
     const OPTION_KEY = 'apex_omega_ai_settings';
 
+    /**
+     * 2.3.8 — سقف اندازهٔ کلید API.
+     *
+     * ریشهٔ خطای «cURL error 100: HTTP request too large»: آپشن
+     * `apex_omega_ai_settings` روی این سایت ۱۱۲ مگابایت بود (باگ رمزگذاری
+     * مجدد در ۲.۳.۶ رفع شد). get_settings() آن را رمزگشایی می‌کرد و بعد
+     * `'Bearer ' . $key` به‌عنوان هدر HTTP به cURL می‌رفت — هدر ۱۱۲ مگابایتی،
+     * بیشتر از سقف ۱۰۰KB خودِ cURL، پس cURL پیش از ارسال ردش می‌کرد.
+     * یک کلید واقعی کمتر از ۲۰۰ بایت است؛ ۴۰۹۶ بایت سخاوتمندانه است.
+     */
+    const MAX_KEY_BYTES = 4096;
+
+    /** خواندن خام آپشن — بدون رمزگشایی، بدون کوئری اضافه. */
+    private static function raw(): array {
+        $s = get_option(self::OPTION_KEY, []);
+        return is_array($s) ? $s : [];
+    }
+
     public static function get_settings(): array {
         $defaults = [
             'provider' => 'gapgpt', // gapgpt | openai | custom
@@ -21,6 +39,20 @@ class AI_Helper {
             $stored = $merged['api_key'];
             // اگر صفحه‌ای ماسک را ذخیره کرده باشد، به‌جای رمز، ماسک ذخیره شده است — که کلید را نابود می‌کند
             $stored = preg_replace('/[^\x20-\x7E]/', '', (string) $stored);
+
+            // 2.3.8: مقدار متورم را هرگز رمزگشایی نکن. این هم از Fatal جلوگیری
+            // می‌کند و هم از هدر غول‌آسای cURL. مقدار خراب = «کلید ناموجود»،
+            // نه «کلید عجیب»؛ کاربر یک‌بار کلید را دوباره وارد می‌کند.
+            if (strlen($stored) > self::MAX_KEY_BYTES) {
+                $merged['api_key'] = '';
+                $merged['api_key_raw'] = '';
+                $merged['api_key_ok'] = false;
+                $merged['api_key_had'] = true;
+                $merged['api_key_corrupt'] = true;
+                $merged['api_key_note'] = 'مقدار ذخیره‌شده ' . round(strlen($stored) / 1048576, 1) . 'MB است و قابل استفاده نیست — کلید را دوباره وارد کنید.';
+                $merged['api_key_masked'] = '';
+                return $merged;
+            }
             // 2.2.37: فرمت جاری enc2: است (helpers). قبلاً فقط enc1:/b64: تشخیص داده می‌شد
             // و کلید ذخیره‌شده با فرمت جدید هرگز رمزگشایی نمی‌شد.
             $is_enc = (strpos($stored, 'enc2:') === 0) || (strpos($stored, 'enc1:') === 0) || (strpos($stored, 'b64:') === 0);
@@ -122,11 +154,27 @@ class AI_Helper {
     public static function stored_key(): string {
         $saved = get_option(self::OPTION_KEY, []);
         $k = is_array($saved) ? (string) ($saved['api_key'] ?? '') : '';
-        return (string) preg_replace('/[^\x20-\x7E]/', '', $k);
+        $k = (string) preg_replace('/[^\x20-\x7E]/', '', $k);
+        // 2.3.8: مقدار متورم «کلید» نیست؛ آن را به‌عنوان کلید برنگردان
+        if (strlen($k) > self::MAX_KEY_BYTES) return '';
+        return $k;
     }
 
     public static function save_settings(array $data): void {
-        $cur = self::get_settings();
+        /**
+         * 2.3.8 — «ذخیرهٔ تنظیمات کار نمی‌کند».
+         *
+         * قبلاً این‌جا `self::get_settings()` صدا زده می‌شد که کل مقدار
+         * ۱۱۲ مگابایتی را رمزگشایی می‌کرد — یعنی ذخیرهٔ یک کلید کوچک جدید
+         * به همان Fatal/سقف حافظه می‌خورد. حالا فقط مقدار خام + پیش‌فرض‌ها.
+         */
+        $cur = wp_parse_args(self::raw(), [
+            'provider' => 'gapgpt',
+            'api_key' => '',
+            'model' => 'gpt-4o-mini',
+            'endpoint' => self::ENDPOINT_DEFAULT,
+            'api_key_raw' => '',
+        ]);
         $raw_key = (string) ($data['api_key'] ?? '');
         $clear = !empty($data['clear_key']);
         // 2.2.38: فیلد خالی یا مقدار ماسک = «کلید فعلی را نگه دار» (نه پاک کردن).

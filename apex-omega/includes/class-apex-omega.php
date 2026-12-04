@@ -4,7 +4,22 @@ namespace ApexOmega\Core;
 if (!defined('ABSPATH')) exit;
 
 class Plugin {
+
+    /** @var bool جلوگیری از init دوباره اگر دو نسخهٔ افزونه هم‌زمان فعال باشند */
+    private static $booted = false;
+
     public function init(): void {
+        /**
+         * 2.3.8 — «Cannot redeclare class ApexOmega\Core\Database».
+         *
+         * شاهد واقعی (debug.log، ۱۹:۰۸): یک پوشهٔ دوم با نام `apex-omega-`
+         * در کنار پوشهٔ اصلی وجود داشت و هر دو فعال بودند؛ پس هر کلاس دو بار
+         * تعریف می‌شد و وردپرس با Fatal می‌افتاد. آن پوشه باید حذف شود
+         * (از «افزونه‌ها» نسخهٔ تکراری را پاک کنید) — ولی افزونه هم باید
+         * محافظت کند: اگر init دوباره صدا زده شد، بی‌صدا برگرد.
+         */
+        if (self::$booted) return;
+        self::$booted = true;
         // 2.3.5: کلاس‌های سنگین فقط همین‌جا (plugins_loaded، یک‌بار) بارگذاری
         // می‌شوند — نه در init یا admin_init. سگمنت‌های admin/class-bulk و
         // comment/artist هم فقط در مسیر خودشان لود می‌شوند.

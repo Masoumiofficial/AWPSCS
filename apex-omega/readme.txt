@@ -4,7 +4,7 @@ Tags: statistics, views, kksr, ratings, scheduling, music
 Requires at least: 5.8
 Tested up to: 6.6
 Requires PHP: 7.4
-Stable tag: 2.3.7
+Stable tag: 2.3.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -56,6 +56,13 @@ APEX Ω آمار هر نوشته — به‌ویژه آهنگ — را با کن
 4. ویرایش گروهی
 
 == Changelog ==
+
+= 2.3.8 (2026-10-18) =
+* **🔴 رگرسیون خودم در ۲.۳.۵ رفع شد: «Class "ApexOmega\Core\Exporter" not found».** وقتی فایل‌ها را تنبل کردم، هیچ autoloader‌ای ثبت نکردم؛ پس هر جا کد مستقیماً `\ApexOmega\Core\Exporter::…` را صدا می‌زد (مثلاً خروجی CSV در `class-ajax.php:780`) کلاس پیدا نمی‌شد. حالا یک `spl_autoload_register` ثبت می‌شود که هر کلاس `ApexOmega\…` را از همان نقشهٔ واحد بارگذاری می‌کند. تست: هر ۷ کلاس تنبل با یک `class_exists` قابل حل‌اند.
+* **«ذخیرهٔ تنظیمات کار نمی‌کند» + `cURL error 100: HTTP request too large` = یک علت.** `get_settings()` مقدار ۱۱۲MB را رمزگشایی می‌کرد و بعد `'Bearer ' . $key` به‌عنوان هدر HTTP به cURL می‌رفت؛ هدر بزرگ‌تر از سقف ۱۰۰KB خودِ cURL. چون `save_settings()` هم اول `get_settings()` را صدا می‌زد، ذخیره هم می‌مرد. حالا مقادیر بزرگ‌تر از **۴۰۹۶ بایت** هرگز رمزگشایی یا به هدر تبدیل نمی‌شوند (`MAX_KEY_BYTES`)، و `save_settings()` فقط مقدار خام + پیش‌فرض‌ها را می‌خواند.
+* **پیام روشن به‌جای کلید خاموش:** اگر مقدار ذخیره‌شده متورم باشد، صفحهٔ تنظیمات می‌گوید «مقدار ذخیره‌شده X مگابایت است و قابل استفاده نیست — کلید را دوباره وارد کنید».
+* **پوشهٔ تکراری افزونه:** Fatal «Cannot redeclare class ApexOmega\Core\Database» در لاگ شما از پوشهٔ `apex-omega-` می‌آمد که کنار `apex-omega/` فعال بود. `?apex_action=ai_reset` حالا آن پوشه را هم پاک می‌کند (فقط پوشه‌هایی که با `apex-omega-` شروع شوند و فایل `apex-omega.php` داشته باشند؛ هیچ افزونهٔ دیگری لمس نمی‌شود). `Plugin::init()` هم در برابر فراخوانی دوباره محافظت شد.
+* **تشخیص بهتر:** در گزارش تشخیص، اگر روزی کلاس لازم پیدا نشد، از autoloader رد می‌شود — نه خطای مرگبار.
 
 = 2.3.7 (2026-10-18) =
 * **کرون برای همیشه مرده بود — و علتش یک گزینهٔ بی‌صاحب بود.** `maybe_self_heal_run()` (مسیر جایگزین وقتی WP-Cron کار نمی‌کند) به `get_option('apex_omega_self_heal')` نگاه می‌کرد، ولی **این گزینه هیچ‌جا در کل افزونه نوشته نمی‌شد** — نه در فعال‌سازی، نه در تنظیمات، نه در AJAX. پس همیشه `false` بود و تابع در خط اول برمی‌گشت. شاهد در لاگ واقعی: «last tick run: 5 hours ago» و هم‌زمان «jobs ready to run now: 21». حالا پیش‌فرض روشن است؛ برای خاموش کردن: `apex_omega_self_heal = ['enabled' => false]`.

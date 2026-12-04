@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.3.7
+ * Version:           2.3.8
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 }
 
 
-define('APEX_OMEGA_VERSION', '2.3.7');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.3.8');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -725,6 +725,38 @@ if (!empty($_GET['apex_action'])) {
         $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name = %s", '_transient_timeout_apex_omega_ai_opt_oversize_logged'));
         if (function_exists('wp_cache_flush')) wp_cache_flush();
         $__out('deleted. AI key must be re-entered once in APEX Ω settings.');
+
+        /**
+         * 2.3.8 — پوشهٔ تکراری افزونه را هم پاک کن.
+         *
+         * شاهد واقعی: Fatal «Cannot redeclare class ApexOmega\Core\Database»
+         * با پوشهٔ `apex-omega-` در کنار `apex-omega/`. آن پوشه همان کد را
+         * دوباره تعریف می‌کند. اینجا فقط پوشه‌هایی پاک می‌شوند که:
+         *   ۱) نامشان با `apex-omega-` شروع شود (نسخهٔ اصلی `apex-omega` است)،
+         *   ۲) داخل پوشهٔ افزونه‌ها باشند،
+         *   ۳) فایل `apex-omega.php` داشته باشند.
+         * هیچ فایل دیگری لمس نمی‌شود.
+         */
+        if (defined('WP_PLUGIN_DIR') && function_exists('is_dir')) {
+            $__base = rtrim((string) WP_PLUGIN_DIR, '/\\');
+            foreach ((array) @scandir($__base) as $__d) {
+                if ($__d === '.' || $__d === '..') continue;
+                if (strpos($__d, 'apex-omega-') !== 0) continue;
+                $__path = $__base . '/' . $__d;
+                if (!@is_dir($__path) || !@is_file($__path . '/apex-omega.php')) continue;
+                $__n = 0;
+                $__it = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($__path, \FilesystemIterator::SKIP_DOTS),
+                    \RecursiveIteratorIterator::CHILD_FIRST
+                );
+                foreach ($__it as $__f) {
+                    if ($__f->isDir()) { @rmdir($__f->getPathname()); }
+                    else { if (@unlink($__f->getPathname())) $__n++; }
+                }
+                $__ok = @rmdir($__path);
+                $__out('duplicate plugin dir ' . $__d . ': ' . ($__ok ? 'removed' : 'could not remove (permissions)') . ' (' . $__n . ' files deleted)');
+            }
+        }
         $__out('then reload /wp-admin/ and check: ?apex_action=rows&table=wp_options&key=...');
         exit;
     }
@@ -821,6 +853,36 @@ if (!function_exists('apex_omega_load_class')) {
         if ($rel === '') return false;
         return apex_omega_require($rel);
     }
+}
+
+/**
+ * 2.3.8 — 🔴 رگرسیون ۲.۳.۵: «کلاس پیدا نشد» در دکمهٔ خروجی CSV.
+ *
+ * در ۲.۳.۵ فایل‌های سنگین را تنبل کردم، ولی هیچ autoloader‌ای ثبت نکردم.
+ * هر جا کد مستقیماً `\ApexOmega\Core\Exporter::…` را صدا می‌زد (مثلاً
+ * `class-ajax.php:780`)، کلاس وجود نداشت و AJAX خطای
+ * «Class "ApexOmega\Core\Exporter" not found» می‌داد. لاگ واقعی ۱۹:۱۶ همین بود.
+ *
+ * حالا تنبل‌بودن *امن* است: هر لحظه که PHP یک کلاس ApexOmega بخواهد و
+ * تعریف نشده باشد، همین autoloader فایلش را (از همان نقشهٔ واحد) بارگذاری
+ * می‌کند. یعنی اگر فردا جای دیگری هم فراموش کردیم، دیگر خطا نمی‌دهد.
+ */
+if (!function_exists('apex_omega_register_autoloader')) {
+    function apex_omega_register_autoloader(): void {
+        if (!empty($GLOBALS['apex_autoloader_registered'])) return;
+        $GLOBALS['apex_autoloader_registered'] = true;
+        spl_autoload_register(function ($class) {
+            $class = ltrim((string) $class, '\\');
+            if (strpos($class, 'ApexOmega\\') !== 0) return;
+            if (!function_exists('apex_omega_class_file')) return;
+            $rel = apex_omega_class_file($class);
+            if ($rel === '') return;
+            if (function_exists('apex_omega_require')) {
+                apex_omega_require($rel);
+            }
+        });
+    }
+    apex_omega_register_autoloader();
 }
 
 if (!function_exists('apex_omega_require')) {
