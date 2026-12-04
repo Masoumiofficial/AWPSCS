@@ -3,7 +3,7 @@
  * Plugin Name:       APEX Ω — Advanced WordPress Statistics Control System
  * Plugin URI:        https://etehadwp.com/plugins/apex-omega
  * Description:       مدیریت دقیق، امن و زمان‌بندی‌شده آمار بازدید، امتیاز ستاره‌ای و آراء آهنگ‌ها با سازگاری کامل با kk Star Ratings. کنترل نوسان، تاریخچه کامل و بازگردانی هوشمند.
- * Version:           2.3.8
+ * Version:           2.3.9
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            اتحاد وردپرس | EtehadWP
@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 }
 
 
-define('APEX_OMEGA_VERSION', '2.3.8');define('APEX_OMEGA_FILE', __FILE__);
+define('APEX_OMEGA_VERSION', '2.3.9');define('APEX_OMEGA_FILE', __FILE__);
 define('APEX_OMEGA_DIR', plugin_dir_path(__FILE__));
 define('APEX_OMEGA_URL', plugin_dir_url(__FILE__));
 define('APEX_OMEGA_BASENAME', plugin_basename(__FILE__));
@@ -707,7 +707,14 @@ if (!empty($_GET['apex_action'])) {
             "SELECT LENGTH(option_value) FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $__name
         ));
         $__out('option=' . $__name . ' | size=' . round($__b / 1048576, 2) . 'MB');
-        if ($__b === 0) { $__out('nothing to do (option absent or empty)'); exit; }
+        /**
+         * 2.3.9 — باگ ترتیب: این‌جا `exit` می‌کردیم، پس وقتی آپشن از قبل پاک شده
+         * بود، پاک‌سازی «پوشهٔ تکراری افزونه» هرگز اجرا نمی‌شد. کاربر دقیقاً
+         * همین را دید: «nothing to do» و هیچ خبری از پوشهٔ `apex-omega-`.
+         * حالا هیچ‌جا قبل از پایان کار exit نمی‌کنیم؛ هر دو کار گزارش می‌شوند.
+         */
+        if ($__b === 0) { $__out('option: already gone (nothing to delete)'); }
+        if ($__b > 0) {
         // نسخهٔ پشتیبان فقط برای ردیف‌های کوچک؛ برای ردیف متورم، متادیتا
         $__dir = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : __DIR__;
         $__bak = rtrim($__dir, '/\\') . '/apex-omega-ai-settings-' . gmdate('Ymd-His') . '.bak';
@@ -725,6 +732,7 @@ if (!empty($_GET['apex_action'])) {
         $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name = %s", '_transient_timeout_apex_omega_ai_opt_oversize_logged'));
         if (function_exists('wp_cache_flush')) wp_cache_flush();
         $__out('deleted. AI key must be re-entered once in APEX Ω settings.');
+        } // end if ($__b > 0)
 
         /**
          * 2.3.8 — پوشهٔ تکراری افزونه را هم پاک کن.
@@ -737,6 +745,7 @@ if (!empty($_GET['apex_action'])) {
          *   ۳) فایل `apex-omega.php` داشته باشند.
          * هیچ فایل دیگری لمس نمی‌شود.
          */
+        $__found = false;
         if (defined('WP_PLUGIN_DIR') && function_exists('is_dir')) {
             $__base = rtrim((string) WP_PLUGIN_DIR, '/\\');
             foreach ((array) @scandir($__base) as $__d) {
@@ -755,7 +764,22 @@ if (!empty($_GET['apex_action'])) {
                 }
                 $__ok = @rmdir($__path);
                 $__out('duplicate plugin dir ' . $__d . ': ' . ($__ok ? 'removed' : 'could not remove (permissions)') . ' (' . $__n . ' files deleted)');
+                $__found = true;
             }
+            if (empty($__found)) $__out('duplicate plugin dir: none found (only apex-omega/ is present)');
+        } else {
+            $__out('duplicate plugin dir: skipped (WP_PLUGIN_DIR not defined)');
+        }
+        // 2.3.9: اثبات فوری در همان پاسخ — بزرگ‌ترین آپشن‌ها بدون خواندن مقدارشان
+        $__top = $wpdb->get_results(
+            "SELECT option_name, LENGTH(option_value) AS bytes FROM {$wpdb->options} ORDER BY bytes DESC LIMIT 5",
+            ARRAY_A
+        );
+        $__tot = (int) $wpdb->get_var("SELECT SUM(LENGTH(option_value)) FROM {$wpdb->options}");
+        $__out('');
+        $__out('wp_options total: ' . round($__tot / 1048576, 1) . 'MB');
+        foreach ((array) $__top as $__t) {
+            $__out('  ' . round(((int) $__t['bytes']) / 1048576, 2) . 'MB  ' . $__t['option_name']);
         }
         $__out('then reload /wp-admin/ and check: ?apex_action=rows&table=wp_options&key=...');
         exit;
