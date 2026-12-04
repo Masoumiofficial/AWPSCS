@@ -4,7 +4,7 @@ Tags: statistics, views, kksr, ratings, scheduling, music
 Requires at least: 5.8
 Tested up to: 6.6
 Requires PHP: 7.4
-Stable tag: 2.3.10
+Stable tag: 2.3.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -56,6 +56,14 @@ APEX Ω آمار هر نوشته — به‌ویژه آهنگ — را با کن
 4. ویرایش گروهی
 
 == Changelog ==
+
+= 2.3.11 (2026-10-18) =
+* رفع خطای «count(): Argument #1 ($value) must be of type Countable|array, null
+  given» هنگام ارسال کامنت برای یک پست (`apex_send_post_comments`).
+  بلوک سقفِ دسته‌ای از تابع چندپستی کپی شده بود و `$post_ids` در تابع تک‌پستی
+  وجود نداشت؛ هر ارسال کامنتِ تک‌پستی با TypeError می‌مرد و هیچ کامنتی ثبت
+  نمی‌شد. بازتولید و رفع با تست یکسان تأیید شد.
+* بازرسی کل کد: هیچ `count()` دیگری روی متغیر تعریف‌نشده وجود ندارد.
 
 = 2.3.10 (2026-10-18) =
 * رفع کامل «ذخیره تنظیمات کار نمی‌کند» — علت واقعی: فیلد «سقف هر اجرا — بازدید»

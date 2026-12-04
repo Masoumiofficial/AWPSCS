@@ -1994,11 +1994,14 @@ private static function fallback_text(int $weight, int $views, string $title = '
         $requested_count = max(1, min(500, $requested_count)); // 2.0 hourly: raised 60→500, final clamp by max_per_post below
         $settings = self::get_settings();
         $max_per_post = (int)$settings['max_per_post'];
-        // سقف ایمن تعداد پست در یک ریکوئست (جلوگیری از Timeout/۵۰۴ روی هاست اشتراکی)
-        $hard_cap = (int) apply_filters('apex_omega_comment_bulk_post_cap', 15);
-        if ($hard_cap > 0 && count($post_ids) > $hard_cap) {
-            $post_ids = array_slice(array_values($post_ids), 0, $hard_cap);
-        }
+        // 2.3.11 — «خطای اجرایی: count(): Argument #1 ($value) must be of type
+        // Countable|array, null given» در `apex_send_post_comments`.
+        //
+        // علت: این بلوک از `bulk_apply_to_ids()` کپی شده بود؛ آن‌جا `$post_ids`
+        // (آرایهٔ پست‌ها) وجود دارد، ولی این‌جا تابع برای **یک** پست است و چنین
+        // متغیری هرگز تعریف نشده بود ⟶ null به count() می‌رفت و ارسال کامنتِ
+        // تک‌پستی همیشه با خطای کشنده می‌مرد (هیچ کامنتی ثبت نمی‌شد).
+        // سقف درست همان `$count` است که چند خط پایین‌تر از max_per_post محاسبه می‌شود.
         // Check current count
         global $wpdb;
         $current = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->comments} WHERE comment_post_ID=%d AND comment_approved='1'", $post_id));
