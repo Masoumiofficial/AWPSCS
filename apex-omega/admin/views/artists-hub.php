@@ -191,6 +191,56 @@ $total_posts = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE p
         <input type="number" id="apex-artist-goto" min="1" max="<?php echo max(1, $art_pages); ?>" value="<?php echo esc_attr($art_page); ?>" style="width:70px;text-align:center;">
       </div>
       <div id="apex-artist-result" style="margin-top:8px;"></div>
+
+      <?php
+        // 2.3.14 — برون‌بری/درون‌ریزی CSV هنرمندان
+        $__imp_last = get_option('apex_omega_last_artist_import', []);
+      ?>
+      <div id="apex-csv-box" style="margin-top:14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:14px;padding:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h3 style="margin:0;font-size:15px;">📄 برون‌بری و درون‌ریزی CSV هنرمندان</h3>
+          <span class="apex-badge" style="background:#1e293b;color:#fff">همهٔ <?php echo esc_html((int)$total_artists); ?> هنرمند</span>
+        </div>
+        <p style="margin:8px 0 0;font-size:12px;color:#475569;line-height:1.9;">
+          فایل شامل ستون‌های <code>term_id, slug, count, weight, tier_hint, name, weight_source</code> است.
+          فقط ستون <strong>weight</strong> را تغییر دهید (۰ تا ۱۰۰) و همان فایل را برگردانید —
+          فقط ردیف‌هایی که عوض شده‌اند نوشته می‌شوند و بقیه دست‌نخورده می‌مانند.
+          اگر وزن یک ردیف را خالی بگذارید، آن ردیف نادیده گرفته می‌شود.
+        </p>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center;">
+          <button type="button" id="apex-csv-export" class="button button-primary">⬇️ دانلود CSV همهٔ هنرمندان</button>
+          <label class="button" style="cursor:pointer;margin:0;">
+            📤 انتخاب فایل CSV
+            <input type="file" id="apex-csv-file" accept=".csv,text/csv" style="display:none;">
+          </label>
+          <span id="apex-csv-file-name" style="font-size:12px;color:#64748b;"></span>
+          <button type="button" id="apex-csv-clear" class="button" style="display:none;">✖ پاک کردن</button>
+        </div>
+
+        <details style="margin-top:10px;">
+          <summary style="cursor:pointer;font-size:12px;color:#334155;font-weight:700;">یا محتوای CSV را اینجا بچسبانید</summary>
+          <textarea id="apex-csv-text" rows="5" placeholder="term_id,slug,count,weight,tier_hint,name,weight_source&#10;123,artist-slug,12,85,tier_2,نام هنرمند,custom" style="width:100%;margin-top:8px;padding:10px;border-radius:10px;border:1px solid #cbd5e1;font-family:ui-monospace,monospace;font-size:12px;direction:ltr;"></textarea>
+        </details>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center;">
+          <button type="button" id="apex-csv-preview" class="button">🔍 پیش‌نمایش تغییرات</button>
+          <button type="button" id="apex-csv-apply" class="button button-primary" disabled>✅ اعمال تغییرات</button>
+          <span style="font-size:12px;color:#64748b;">مرحلهٔ اول هیچ چیزی را تغییر نمی‌دهد</span>
+        </div>
+
+        <div id="apex-csv-report" style="margin-top:10px;font-size:13px;"></div>
+
+        <?php if (!empty($__imp_last['at'])): ?>
+          <div style="margin-top:10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:8px 12px;font-size:12px;color:#065f46;">
+            آخرین درون‌ریزی: <strong><?php echo esc_html(date_i18n('Y-m-d H:i', (int)$__imp_last['at'] + (int)(get_option('gmt_offset') * HOUR_IN_SECONDS))); ?></strong>
+            — بررسی‌شده: <?php echo esc_html((int)($__imp_last['scanned'] ?? 0)); ?>،
+            تغییر: <?php echo esc_html((int)($__imp_last['changed'] ?? 0)); ?>،
+            تأیید: <?php echo esc_html((int)($__imp_last['verified'] ?? 0)); ?>،
+            بدون تغییر: <?php echo esc_html((int)($__imp_last['unchanged'] ?? 0)); ?>
+          </div>
+        <?php endif; ?>
+      </div>
     <?php elseif ($artist_tax && $art_search !== ''): ?>
       <div class="apex-alert warning">هیچ هنرمندی با «<?php echo esc_html($art_search); ?>» پیدا نشد. <a href="<?php echo esc_url(admin_url('admin.php?page=apex-omega-artists')); ?>">پاک کردن جست‌وجو</a></div>
     <?php elseif ($artist_tax): ?>
@@ -313,6 +363,123 @@ $total_posts = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE p
         else if(resEl){resEl.textContent='❌ '+j.data.message; resEl.style.color='#991b1b';}
       }).catch(e=>{ if(resEl) resEl.textContent='❌ '+e;}).finally(()=>{ btn.disabled=false; btn.textContent=o;});
     });
+    // ——— 2.3.14: برون‌بری / درون‌ریزی CSV ———
+    (function(){
+      var btnExp = qs('apex-csv-export'), fileEl = qs('apex-csv-file'), txt = qs('apex-csv-text');
+      var btnPrev = qs('apex-csv-preview'), btnApply = qs('apex-csv-apply');
+      var rep = qs('apex-csv-report'), nameEl = qs('apex-csv-file-name'), btnClear = qs('apex-csv-clear');
+      if (!btnExp || !btnPrev || !btnApply || !rep) return;
+      var csvData = '';
+
+      btnExp.addEventListener('click', function(){
+        btnExp.disabled = true; var old = btnExp.textContent; btnExp.textContent = 'در حال ساخت…';
+        var fd = new FormData(); fd.append('action','apex_export_artist_csv'); fd.append('_ajax_nonce', getNonce());
+        fetch(getAjax(), {method:'POST', body:fd, credentials:'same-origin'})
+          .then(function(r){ return r.json(); })
+          .then(function(j){
+            if (!j.success) throw new Error((j.data && j.data.message) || 'خطا');
+            var csv = j.data.csv || '';
+            var blob = new Blob(['\ufeff' + csv.replace(/^\ufeff/,'')], {type:'text/csv;charset=utf-8'});
+            var a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'apex-artists-' + new Date().toISOString().slice(0,10) + '.csv';
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+            rep.innerHTML = '<div class="apex-alert success">✅ فایل دانلود شد (' + (csv.split('\n').length - 1) + ' ردیف). ستون weight را ویرایش کنید و دوباره بارگذاری کنید.</div>';
+          })
+          .catch(function(e){ rep.innerHTML = '<div class="apex-alert error">❌ ' + e.message + '</div>'; })
+          .finally(function(){ btnExp.disabled = false; btnExp.textContent = old; });
+      });
+
+      if (fileEl) fileEl.addEventListener('change', function(){
+        var f = this.files && this.files[0]; if (!f) return;
+        var fr = new FileReader();
+        fr.onload = function(){
+          csvData = String(fr.result || '');
+          if (txt) txt.value = '';
+          if (nameEl) nameEl.textContent = f.name + ' (' + Math.round(f.size/1024) + ' KB)';
+          if (btnClear) btnClear.style.display = 'inline-block';
+          btnApply.disabled = true;
+          rep.innerHTML = '<div class="apex-alert warning">فایل خوانده شد — «پیش‌نمایش تغییرات» را بزنید.</div>';
+        };
+        fr.readAsText(f, 'utf-8');
+      });
+
+      if (btnClear) btnClear.addEventListener('click', function(){
+        csvData = ''; if (fileEl) fileEl.value = ''; if (txt) txt.value = '';
+        if (nameEl) nameEl.textContent = ''; this.style.display = 'none';
+        btnApply.disabled = true; rep.innerHTML = '';
+      });
+
+      function currentCsv(){
+        if (csvData) return csvData;
+        return txt ? (txt.value || '') : '';
+      }
+
+      function renderReport(d, applied){
+        var h = '<div class="apex-alert ' + (applied ? 'success' : 'info') + '">' + (applied ? '✅ ' : '🔍 ') + (d.message || '') + '</div>';
+        h += '<div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px;margin:6px 0;color:#334155">'
+           + '<span>بررسی‌شده: <strong>' + (d.scanned||0) + '</strong></span>'
+           + '<span>تغییر: <strong style="color:#b45309">' + (d.changed||0) + '</strong></span>'
+           + '<span>بدون تغییر: <strong style="color:#059669">' + (d.unchanged||0) + '</strong></span>'
+           + '<span>نادیده: <strong style="color:#dc2626">' + (d.skipped||0) + '</strong></span>'
+           + (d.total_stored !== undefined ? '<span>کل وزن‌های ذخیره‌شده: <strong>' + d.total_stored + '</strong></span>' : '')
+           + '</div>';
+        if ((d.preview || []).length) {
+          h += '<div style="max-height:260px;overflow:auto;border:1px solid #e2e8f0;border-radius:10px;margin-top:6px;">'
+             + '<table class="apex-table" style="margin:0;font-size:12px"><thead><tr><th>term_id</th><th>هنرمند</th><th>قبل</th><th>بعد</th></tr></thead><tbody>';
+          d.preview.forEach(function(p){
+            h += '<tr><td>' + p.term_id + '</td><td>' + (p.name || p.slug || '') + '</td>'
+               + '<td>' + (p.old === null ? '<em>پیش‌فرض</em>' : p.old) + '</td>'
+               + '<td><strong style="color:#b45309">' + p.new + '</strong></td></tr>';
+          });
+          h += '</tbody></table></div>';
+          if ((d.changed||0) > d.preview.length) h += '<small style="color:#64748b">… و ' + ((d.changed||0) - d.preview.length) + ' تغییر دیگر (فقط ۵۰ مورد اول نمایش داده می‌شود)</small>';
+        }
+        if ((d.bad_rows || []).length) {
+          h += '<details style="margin-top:8px;"><summary style="cursor:pointer;color:#991b1b;font-size:12px;font-weight:700;">' + d.bad_rows.length + ' ردیف نادیده گرفته شد (کلیک کنید)</summary><ul style="font-size:12px;color:#991b1b;margin:6px 0 0 16px;">';
+          d.bad_rows.forEach(function(b){ h += '<li>خط ' + b.line + ': ' + b.why + ' — term_id=' + (b.term_id||'-') + ' slug=' + (b.slug||'-') + '</li>'; });
+          h += '</ul></details>';
+        }
+        rep.innerHTML = h;
+      }
+
+      function run(dry){
+        var csv = currentCsv();
+        if (!csv.trim()) { rep.innerHTML = '<div class="apex-alert error">اول فایل را انتخاب کنید یا متن CSV را بچسبانید.</div>'; return; }
+        var btn = dry ? btnPrev : btnApply;
+        var old = btn.textContent; btn.disabled = true; btn.textContent = dry ? 'در حال بررسی…' : 'در حال اعمال…';
+        var fd = new FormData();
+        fd.append('action', 'apex_import_artist_csv');
+        fd.append('_ajax_nonce', getNonce());
+        fd.append('csv', csv);
+        if (dry) fd.append('dry_run', '1');
+        fetch(getAjax(), {method:'POST', body:fd, credentials:'same-origin'})
+          .then(function(r){ return r.text().then(function(t){ var j=null; try{ j=JSON.parse(t); }catch(e){ throw new Error('پاسخ غیرمنتظره: ' + t.replace(/<[^>]*>/g,' ').trim().slice(0,120)); } return j; }); })
+          .then(function(j){
+            var d = j.data || {};
+            if (j.success) {
+              renderReport(d, !dry);
+              if (dry) { btnApply.disabled = (d.changed||0) === 0; }
+              else {
+                btnApply.disabled = true; csvData = ''; if (fileEl) fileEl.value=''; if (txt) txt.value='';
+                if (nameEl) nameEl.textContent = ''; if (btnClear) btnClear.style.display='none';
+                // شمارندهٔ بالای صفحه و برچسب‌های «پیش‌فرض» را با یک رفرش سبک به‌روز کن
+                setTimeout(function(){ location.reload(); }, 1600);
+              }
+            } else {
+              renderReport(d, !dry);
+              btnApply.disabled = true;
+            }
+          })
+          .catch(function(e){ rep.innerHTML = '<div class="apex-alert error">❌ ' + e.message + '</div>'; })
+          .finally(function(){ btn.disabled = false; btn.textContent = old; });
+      }
+
+      btnPrev.addEventListener('click', function(){ run(true); });
+      btnApply.addEventListener('click', function(){ run(false); });
+    })();
+
     bindOnce('apex-artist-save', function(btn){
       var weights={};
       // وزن‌های صفحه‌های قبلی که هنوز ذخیره نشده‌اند

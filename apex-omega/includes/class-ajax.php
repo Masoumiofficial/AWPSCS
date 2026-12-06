@@ -30,6 +30,7 @@ class Ajax {
             'apex_export_history_csv',
             'apex_export_tiers_json',
             'apex_import_artist_csv',
+            'apex_preview_artist_csv',
             'apex_import_tiers_json',
             'apex_save_evergreen',
             'apex_save_rhythm',
@@ -201,6 +202,9 @@ class Ajax {
                 break;
             case 'apex_import_artist_csv':
                 self::import_artist_csv();
+                break;
+            case 'apex_preview_artist_csv':
+                self::preview_artist_csv();
                 break;
             case 'apex_import_tiers_json':
                 self::import_tiers_json();
@@ -903,11 +907,31 @@ class Ajax {
         $json = \ApexOmega\Core\Exporter::export_tiers_json();
         wp_send_json_success(['json'=>$json,'filename'=>'apex-tiers-'.gmdate('Y-m-d').'.json']);
     }
+    /**
+     * 2.3.14 — درون‌ریزی CSV هنرمندان.
+     * با `dry_run=1` فقط گزارش تغییرات برمی‌گردد و هیچ چیزی نوشته نمی‌شود —
+     * تا قبل از ذخیره ببینید چه چیزی عوض می‌شود.
+     */
     private static function import_artist_csv(): void {
-        $csv = $_POST['csv'] ?? '';
-        if (!$csv) wp_send_json_error(['message'=>'CSV خالی است'],400);
-        $res = \ApexOmega\Core\Exporter::import_artist_csv(stripslashes($csv));
-        if (!empty($res['success'])) wp_send_json_success($res); else wp_send_json_error($res,400);
+        $csv = (string) ($_POST['csv'] ?? '');
+        if (trim($csv) === '') wp_send_json_error(['message' => 'CSV خالی است'], 400);
+        if (strlen($csv) > 8 * 1024 * 1024) wp_send_json_error(['message' => 'فایل بزرگ‌تر از ۸ مگابایت است — به بخش‌های کوچک‌تر تقسیم کنید'], 400);
+        $dry = !empty($_POST['dry_run']);
+        if ($dry) {
+            $res = \ApexOmega\Core\Exporter::preview_artist_csv(stripslashes($csv));
+        } else {
+            $res = \ApexOmega\Core\Exporter::import_artist_csv(stripslashes($csv));
+        }
+        if (!empty($res['success'])) wp_send_json_success($res);
+        wp_send_json_error($res, 400);
+    }
+
+    private static function preview_artist_csv(): void {
+        $csv = (string) ($_POST['csv'] ?? '');
+        if (trim($csv) === '') wp_send_json_error(['message' => 'CSV خالی است'], 400);
+        $res = \ApexOmega\Core\Exporter::preview_artist_csv(stripslashes($csv));
+        if (!empty($res['success'])) wp_send_json_success($res);
+        wp_send_json_error($res, 400);
     }
     private static function import_tiers_json(): void {
         $json = $_POST['json'] ?? '';
