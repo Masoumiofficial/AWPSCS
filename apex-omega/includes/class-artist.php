@@ -104,6 +104,96 @@ class ArtistManager {
         return $out;
     }
 
+    /**
+     * 2.3.12 — شمارش کل هنرمندان (برای صفحه‌بندی).
+     * `get_terms(['number'=>N])` هیچ‌وقت بیشتر از سقف برنمی‌گرداند، پس صفحه‌ای
+     * کردن بدون این شمارش ممکن نیست.
+     */
+    public static function count_artists(?string $taxonomy = null): int {
+        if (!$taxonomy) $taxonomy = self::detect_artist_taxonomy();
+        if (!$taxonomy) return 0;
+        $c = wp_count_terms(['taxonomy' => $taxonomy, 'hide_empty' => false]);
+        return is_wp_error($c) ? 0 : (int) $c;
+    }
+
+    /**
+     * 2.3.12 — یک صفحه از هنرمندان، مرتب‌شده، با جست‌وجو.
+     *
+     * باگ قبلی: صفحهٔ «هنرمندان» همیشه `get_all_artists($tax, 80)` صدا می‌زد،
+     * یعنی فقط ۸۰ ترم اول (بیشترین تعداد آهنگ). بقیهٔ هنرمندان نه دیده می‌شدند
+     * و نه قابل امتیازدهی بودند. حالا صفحه‌بندی واقعی + جست‌وجو.
+     *
+     * @param array $args page (1-based), per_page, search, orderby count|name|weight, order ASC|DESC
+     * @return array{items:array,total:int,page:int,per_page:int,pages:int}
+     */
+    public static function get_artists_page(?string $taxonomy = null, array $args = []): array {
+        if (!$taxonomy) $taxonomy = self::detect_artist_taxonomy();
+        $page     = max(1, (int) ($args['page'] ?? 1));
+        $per_page = (int) ($args['per_page'] ?? 50);
+        $per_page = max(1, min(500, $per_page));
+        $search   = trim((string) ($args['search'] ?? ''));
+        $orderby  = in_array(($args['orderby'] ?? 'count'), ['count', 'name', 'weight', 'term_id'], true) ? $args['orderby'] : 'count';
+        $order    = strtoupper((string) ($args['order'] ?? 'DESC')) === 'ASC' ? 'ASC' : 'DESC';
+
+        if (!$taxonomy) return ['items' => [], 'total' => 0, 'page' => 1, 'per_page' => $per_page, 'pages' => 0];
+
+        $base = ['taxonomy' => $taxonomy, 'hide_empty' => false];
+        if ($search !== '') $base['search'] = $search;
+
+        $total = (int) wp_count_terms($base);
+        if (is_wp_error($total)) $total = 0;
+        $pages = $per_page > 0 ? (int) ceil($total / $per_page) : 0;
+        if ($pages > 0 && $page > $pages) $page = $pages;
+
+        $weights = get_option(self::OPTION_WEIGHTS, []);
+
+        // مرتب‌سازی بر اساس «وزن» در دیتابیس ممکن نیست (وزن در آپشن است)،
+        // پس آن حالت را در حافظه انجام می‌دهیم و برای بقیه از خود وردپرس می‌گیریم.
+        if ($orderby === 'weight') {
+            $all = get_terms($base + ['number' => 0, 'orderby' => 'count', 'order' => 'DESC']);
+            if (is_wp_error($all)) $all = [];
+            usort($all, function ($a, $b) use ($weights, $order) {
+                $wa = (int) ($weights[$a->term_id] ?? 20);
+                $wb = (int) ($weights[$b->term_id] ?? 20);
+                $cmp = $wa <=> $wb;
+                if ($cmp === 0) $cmp = strcmp($a->name, $b->name);
+                return $order === 'ASC' ? $cmp : -$cmp;
+            });
+            $terms = array_slice($all, ($page - 1) * $per_page, $per_page);
+        } else {
+            $terms = get_terms($base + [
+                'number'  => $per_page,
+                'offset'  => ($page - 1) * $per_page,
+                'orderby' => $orderby === 'term_id' ? 'term_id' : $orderby,
+                'order'   => $order,
+            ]);
+            if (is_wp_error($terms)) $terms = [];
+        }
+
+        $items = [];
+        foreach ($terms as $t) {
+            $w = isset($weights[$t->term_id]) ? (int) $weights[$t->term_id] : 20;
+            $items[] = [
+                'term_id'   => $t->term_id,
+                'name'      => $t->name,
+                'slug'      => $t->slug,
+                'count'     => $t->count,
+                'weight'    => $w,
+                'has_weight'=> isset($weights[$t->term_id]),
+                'tier_hint' => self::weight_to_tier_hint($w),
+            ];
+        }
+        return ['items' => $items, 'total' => $total, 'page' => $page, 'per_page' => $per_page, 'pages' => $pages];
+    }
+
+    /** 2.3.12 — وزن چند ترم مشخص (برای «امتیازدهی به همین صفحه»). */
+    public static function get_weights_for(array $term_ids): array {
+        $w = get_option(self::OPTION_WEIGHTS, []);
+        $out = [];
+        foreach ($term_ids as $tid) $out[(int) $tid] = (int) ($w[(int) $tid] ?? 20);
+        return $out;
+    }
+
     public static function weight_to_tier_hint(int $w): string {
         if ($w >= 90) return 'tier_1';
         if ($w >= 75) return 'tier_2';
@@ -466,7 +556,10 @@ class ArtistManager {
         if (empty($settings['api_key'])) return ['success'=>false,'message'=>'کلید GapGPT تنظیم نشده'];
 
         if (empty($term_ids)) {
-            $all = self::get_all_artists($tax, 80);
+            // 2.3.12: قبلاً فقط ۸۰ ترم اول امتیاز می‌گرفت و بقیه جا می‌ماندند.
+            // حالا اگر شناسه‌ای ندهند، همهٔ هنرمندان (در دسته‌های ۶۰تایی برای AI).
+            $all = get_terms(['taxonomy' => $tax, 'hide_empty' => false, 'number' => 0, 'orderby' => 'count', 'order' => 'DESC']);
+            if (is_wp_error($all)) $all = [];
             $term_ids = array_column($all, 'term_id');
         }
 
@@ -530,7 +623,9 @@ class ArtistManager {
         if (!$tax) return ['success'=>false,'message'=>'تاکسونومی یافت نشد'];
 
         if (empty($term_ids)) {
-            $all = self::get_all_artists($tax, 60);
+            // 2.3.12: مثل AI، همهٔ هنرمندان — نه فقط ۶۰ تای اول.
+            $all = get_terms(['taxonomy' => $tax, 'hide_empty' => false, 'number' => 0, 'orderby' => 'count', 'order' => 'DESC']);
+            if (is_wp_error($all)) $all = [];
             $term_ids = array_column($all, 'term_id');
         }
 

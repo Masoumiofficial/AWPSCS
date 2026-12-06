@@ -6,7 +6,15 @@ $auto = get_option('apex_omega_auto_tier', ['enabled'=>false, 'time'=>'03:00']);
 $ai_set = \ApexOmega\Core\AI_Helper::get_settings();
 $is_ai = \ApexOmega\Core\AI_Helper::is_configured();
 $artist_tax = \ApexOmega\Core\ArtistManager::detect_artist_taxonomy();
-$artists = $artist_tax ? \ApexOmega\Core\ArtistManager::get_all_artists($artist_tax, 80) : [];
+// 2.3.12 — هم صفحه‌بندی، هم ۸۰ سقف حذف شد (قبلاً بقیهٔ هنرمندان دیده نمی‌شدند)
+$td_page  = isset($_GET['tp']) ? max(1, (int) $_GET['tp']) : 1;
+$td_per   = isset($_GET['tpp']) ? max(10, min(200, (int) $_GET['tpp'])) : 25;
+$td_search= isset($_GET['tq']) ? sanitize_text_field(wp_unslash($_GET['tq'])) : '';
+$td_data  = $artist_tax ? \ApexOmega\Core\ArtistManager::get_artists_page($artist_tax, ['page'=>$td_page,'per_page'=>$td_per,'search'=>$td_search,'orderby'=>'count','order'=>'DESC']) : ['items'=>[],'total'=>0,'page'=>1,'pages'=>0];
+$artists  = $td_data['items'];
+$td_total = (int) $td_data['total'];
+$td_pages = (int) $td_data['pages'];
+$td_page  = (int) $td_data['page'];
 $available_taxes = \ApexOmega\Core\ArtistManager::get_available_taxonomies();
 $saved_tax = get_option(\ApexOmega\Core\ArtistManager::OPTION_TAXONOMY, '');
 $last_snap = \ApexOmega\Core\Database::get_last_snapshot();
@@ -67,8 +75,15 @@ $last_snap = \ApexOmega\Core\Database::get_last_snapshot();
     </div>
 
     <?php if ($artist_tax && !empty($artists)): ?>
-      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" id="apex-artist-ai" class="button button-apex secondary">🤖 امتیازدهی خودکار با AI (GapGPT)</button>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">
+        <input type="search" id="apex-td-search" value="<?php echo esc_attr($td_search); ?>" placeholder="🔎 جست‌وجوی هنرمند…" style="min-width:170px;padding:6px 10px;border-radius:8px;border:1px solid #cbd5e1;">
+        <select id="apex-td-perpage" style="padding:6px 8px;border-radius:8px;border:1px solid #cbd5e1;">
+          <?php foreach ([10,25,50,100,200] as $pp): ?><option value="<?php echo $pp; ?>" <?php selected($td_per,$pp); ?>><?php echo $pp; ?> در صفحه</option><?php endforeach; ?>
+        </select>
+        <span style="margin-right:auto;font-size:12px;color:#334155;font-weight:700;">مجموع <strong id="apex-td-total"><?php echo esc_html($td_total); ?></strong> هنرمند — صفحهٔ <strong id="apex-td-page-now"><?php echo esc_html($td_page); ?></strong> از <strong id="apex-td-pages"><?php echo esc_html(max(1,$td_pages)); ?></strong></span>
+      </div>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" id="apex-artist-ai" class="button button-apex secondary">🤖 امتیازدهی AI — فقط همین صفحه</button>
         <button type="button" id="apex-artist-ir" class="button button-apex secondary">🌐 امتیاز از سایت ایرانی (رادیوجوان/نکس1موزیک)</button>
         <button type="button" id="apex-artist-save" class="button button-apex">💾 ذخیره وزن‌ها</button>
         <span style="margin-right:auto;color:#6b7280;font-size:12px;">وزن 0–100: 90+=الماس، 75+=پرطرفدار، ... 0–15=تازه — با قفل هوشمند (TTL=تعداد×۲ثانیه)</span>
@@ -76,7 +91,7 @@ $last_snap = \ApexOmega\Core\Database::get_last_snapshot();
       <div style="max-height:320px;overflow:auto;margin-top:10px;border:1px solid #e5e7eb;border-radius:10px;">
         <table class="apex-table" style="margin:0;">
           <thead><tr><th>آرتیست</th><th>تعداد آهنگ</th><th>وزن (0–100)</th><th>دسته پیشنهادی</th><th>اسلایدر</th></tr></thead>
-          <tbody>
+          <tbody id="apex-td-rows">
             <?php foreach ($artists as $a): ?>
               <tr data-tid="<?php echo esc_attr($a['term_id']); ?>">
                 <td><strong><?php echo esc_html($a['name']); ?></strong> <small>(<?php echo esc_html($a['slug']); ?>)</small></td>
@@ -88,6 +103,15 @@ $last_snap = \ApexOmega\Core\Database::get_last_snapshot();
             <?php endforeach; ?>
           </tbody>
         </table>
+      </div>
+      <div id="apex-td-pager" style="margin-top:10px;display:flex;justify-content:center;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="button apex-td-page" data-page="1" <?php disabled($td_page <= 1); ?>>« اول</button>
+        <button type="button" class="button apex-td-page" data-page="<?php echo max(1,$td_page-1); ?>" <?php disabled($td_page <= 1); ?>>‹ قبلی</button>
+        <?php for ($p = max(1,$td_page-2); $p <= min(max(1,$td_pages), $td_page+2); $p++): ?>
+          <button type="button" class="button apex-td-page<?php echo $p===$td_page?' button-primary':''; ?>" data-page="<?php echo $p; ?>"><?php echo $p; ?></button>
+        <?php endfor; ?>
+        <button type="button" class="button apex-td-page" data-page="<?php echo min(max(1,$td_pages),$td_page+1); ?>" <?php disabled($td_page >= $td_pages); ?>>بعدی ›</button>
+        <button type="button" class="button apex-td-page" data-page="<?php echo max(1,$td_pages); ?>" <?php disabled($td_page >= $td_pages); ?>>آخر »</button>
       </div>
       <div id="apex-artist-result" style="margin-top:8px;"></div>
       <small>💡 دستی وزن بده (مثلاً ابی 95، آرتیست جدید 10) یا AI/سایت ایرانی را بزن — با کش 24ساعته و fallback خودکار اگر سایت دردسترس نبود.</small>
@@ -351,21 +375,62 @@ $last_snap = \ApexOmega\Core\Database::get_last_snapshot();
             else if(resEl){resEl.textContent='❌ '+j.data.message; resEl.style.color='#991b1b';}
           }).catch(e=>{ if(resEl) resEl.textContent='❌ '+e;}).finally(()=>{ btn.disabled=false; btn.textContent=o;});
         });
+        // ——— 2.3.12: صفحه‌بندی جدول امتیازدهی (همان منطق صفحهٔ هنرمندان) ———
+        var _td = { page: <?php echo (int)$td_page; ?>, per_page: <?php echo (int)$td_per; ?>, search: <?php echo wp_json_encode($td_search); ?> };
+        var _tdDirty = {};
+        function tdApplyDirty(){ document.querySelectorAll('#apex-td-rows .apex-artist-weight, #apex-td-rows .apex-artist-slider').forEach(function(el){ if(_tdDirty[el.dataset.tid]!==undefined) el.value=_tdDirty[el.dataset.tid]; }); }
+        function tdLoad(page){
+          var tb=qs('apex-td-rows'); if(!tb) return;
+          tb.style.opacity='.4';
+          apexPost('apex_artist_page',{page:page,per_page:_td.per_page,search:_td.search,orderby:'count',order:'DESC'}).then(function(j){
+            if(!j.success){ return; }
+            var d=j.data; tb.innerHTML=d.html||'';
+            _td.page=d.page;
+            if(qs('apex-td-total')) qs('apex-td-total').textContent=d.total;
+            if(qs('apex-td-page-now')) qs('apex-td-page-now').textContent=d.page;
+            if(qs('apex-td-pages')) qs('apex-td-pages').textContent=Math.max(1,d.pages);
+            document.querySelectorAll('.apex-td-page').forEach(function(b){ b.classList.remove('button-primary'); });
+            document.querySelectorAll('.apex-td-page').forEach(function(b){
+              var p=parseInt(b.dataset.page), t=b.textContent;
+              b.disabled = (t.indexOf('اول')>=0||t.indexOf('قبلی')>=0) ? d.page<=1 : ((t.indexOf('بعدی')>=0||t.indexOf('آخر')>=0) ? d.page>=d.pages : false);
+              if(p===d.page) b.classList.add('button-primary');
+            });
+            tdApplyDirty();
+            var u=new URL(location.href); u.searchParams.set('tp',d.page); u.searchParams.set('tpp',_td.per_page);
+            if(_td.search) u.searchParams.set('tq',_td.search); else u.searchParams.delete('tq');
+            history.replaceState(null,'',u.toString());
+          }).catch(function(e){ var r=qs('apex-artist-result'); if(r) r.innerHTML='<div class="apex-alert error">❌ '+e+'</div>'; }).finally(function(){ tb.style.opacity='1'; });
+        }
+        document.querySelectorAll('.apex-td-page').forEach(function(b){ b.addEventListener('click', function(){ if(!b.disabled) tdLoad(parseInt(b.dataset.page)||1); }); });
+        if (qs('apex-td-perpage')) qs('apex-td-perpage').addEventListener('change', function(){ _td.per_page=parseInt(this.value)||25; tdLoad(1); });
+        if (qs('apex-td-search')) { var _tst=null; qs('apex-td-search').addEventListener('input', function(){ clearTimeout(_tst); var v=this.value; _tst=setTimeout(function(){ _td.search=v; tdLoad(1); },450); }); }
+        document.addEventListener('input', function(e){
+          var el=e.target; if(!el.classList) return;
+          if(!el.classList.contains('apex-artist-weight') && !el.classList.contains('apex-artist-slider')) return;
+          _tdDirty[el.dataset.tid]=el.value;
+          var pair = el.classList.contains('apex-artist-weight') ? '.apex-artist-slider' : '.apex-artist-weight';
+          var other = document.querySelector(pair+'[data-tid="'+el.dataset.tid+'"]');
+          if(other) other.value=el.value;
+        });
+
         // Artist save / AI / IR
         bindOnce('apex-artist-save', function(btn){
-          var weights={}; document.querySelectorAll('.apex-artist-weight').forEach(function(el){ weights[el.dataset.tid]=el.value; });
+          var weights={};
+          Object.keys(_tdDirty).forEach(function(tid){ weights[tid]=_tdDirty[tid]; });
+          document.querySelectorAll('.apex-artist-weight').forEach(function(el){ weights[el.dataset.tid]=el.value; });
           btn.textContent='ذخیره…'; var resEl=qs('apex-artist-result');
           // weights as object needs special handling: use FormData with array notation
           var fd=new FormData(); fd.append('action','apex_save_artist_weights'); fd.append('_ajax_nonce',getNonce());
           for(var tid in weights) fd.append('weights['+tid+']', weights[tid]);
           fetch(getAjax(),{method:'POST',body:fd,credentials:'same-origin'}).then(r=>r.json()).then(function(j){
-            if(j.success){ if(resEl) resEl.innerHTML='<div class="apex-alert success">ذخیره شد ('+j.data.count+' آرتیست)</div>';}
+            if(j.success){ _tdDirty={}; if(resEl) resEl.innerHTML='<div class="apex-alert success">✅ ذخیره شد ('+j.data.count+' هنرمند — شامل صفحه‌های دیگر)</div>';}
             else if(resEl) resEl.innerHTML='<div class="apex-alert error">'+(j.data.message||'خطا')+'</div>';
           }).catch(e=>{ if(resEl) resEl.innerHTML='<div class="apex-alert error">❌ '+e+'</div>';}).finally(()=>btn.textContent='💾 ذخیره وزن‌ها');
         });
         bindOnce('apex-artist-ai', function(btn){
           btn.disabled=true; var o=btn.textContent; btn.textContent='AI در حال امتیازدهی…'; var resEl=qs('apex-artist-result');
-          apexPost('apex_auto_artist_ai',{}).then(function(j){
+          var _ids=[]; document.querySelectorAll('#apex-td-rows .apex-artist-weight').forEach(function(el){ _ids.push(el.dataset.tid); });
+          apexPost('apex_auto_artist_ai_ids',{term_ids:_ids.join(',')}).then(function(j){
             if(j.success){ Object.keys(j.data.weights||{}).forEach(function(tid){ var w=j.data.weights[tid]; var inp=document.querySelector('.apex-artist-weight[data-tid="'+tid+'"]'); if(inp) inp.value=w; var sl=document.querySelector('.apex-artist-slider[data-tid="'+tid+'"]'); if(sl) sl.value=w; }); if(resEl) resEl.innerHTML='<div class="apex-alert success">✅ AI امتیاز داد: '+(Object.keys(j.data.weights||{}).length)+' آرتیست</div>';}
             else if(resEl) resEl.innerHTML='<div class="apex-alert error">'+(j.data.message||'خطا')+'</div>';
           }).catch(e=>{ if(resEl) resEl.innerHTML='<div class="apex-alert error">❌ '+e+'</div>';}).finally(()=>{btn.disabled=false; btn.textContent=o;});

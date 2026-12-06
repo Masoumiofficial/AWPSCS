@@ -24,6 +24,8 @@ class Ajax {
             'apex_save_artist_taxonomy',
             'apex_auto_artist_ai',
             'apex_auto_artist_ir',
+            'apex_artist_page',
+            'apex_auto_artist_ai_ids',
             'apex_export_artist_csv',
             'apex_export_history_csv',
             'apex_export_tiers_json',
@@ -172,6 +174,12 @@ class Ajax {
                 break;
             case 'apex_auto_artist_ir':
                 self::auto_artist_ir();
+                break;
+            case 'apex_artist_page':
+                self::artist_page();
+                break;
+            case 'apex_auto_artist_ai_ids':
+                self::auto_artist_ai_ids();
                 break;
             case 'apex_test_ai':
                 self::test_ai();
@@ -751,6 +759,66 @@ class Ajax {
 
     private static function auto_artist_ai(): void {
         $res = \ApexOmega\Core\ArtistManager::auto_weight_via_ai();
+        if (!empty($res['success'])) wp_send_json_success($res);
+        wp_send_json_error($res, 400);
+    }
+
+    /**
+     * 2.3.12 — یک صفحه از هنرمندان (HTML ردیف‌ها + شمارنده‌ها) برای صفحه‌بندی بدون رفرش.
+     */
+    private static function artist_page(): void {
+        $tax = \ApexOmega\Core\ArtistManager::detect_artist_taxonomy();
+        if (!$tax) wp_send_json_error(['message' => 'تاکسونومی آرتیست یافت نشد'], 400);
+        $page = max(1, (int) ($_POST['page'] ?? 1));
+        $per  = max(5, min(500, (int) ($_POST['per_page'] ?? 50)));
+        $search  = sanitize_text_field(wp_unslash($_POST['search'] ?? ''));
+        $orderby = sanitize_key($_POST['orderby'] ?? 'count');
+        $order   = strtoupper(sanitize_key($_POST['order'] ?? 'DESC')) === 'ASC' ? 'ASC' : 'DESC';
+
+        $res = \ApexOmega\Core\ArtistManager::get_artists_page($tax, [
+            'page' => $page, 'per_page' => $per, 'search' => $search, 'orderby' => $orderby, 'order' => $order,
+        ]);
+        $tiers = \ApexOmega\Core\TierManager::get_tiers();
+        $tier_map = [];
+        foreach ($tiers as $t) $tier_map[$t['id']] = $t;
+
+        ob_start();
+        foreach ($res['items'] as $a) {
+            $tier = $tier_map[$a['tier_hint']] ?? null;
+            $color = $tier['color'] ?? '#6b7280';
+            $label = $tier['label'] ?? $a['tier_hint'];
+            $style = !empty($a['has_weight']) ? '' : ' style="opacity:.62"';
+            echo '<tr data-tid="' . esc_attr($a['term_id']) . '"' . $style . '>';
+            echo '<td><strong>' . esc_html($a['name']) . '</strong> <small style="color:#6b7280">(' . esc_html($a['slug']) . ')</small>'
+                . (!empty($a['has_weight']) ? '' : ' <small style="color:#b45309;font-weight:700">پیش‌فرض</small>') . '</td>';
+            echo '<td>' . esc_html(number_format_i18n($a['count'])) . '</td>';
+            echo '<td><input type="number" class="apex-artist-weight" data-tid="' . esc_attr($a['term_id']) . '" value="' . esc_attr($a['weight']) . '" min="0" max="100" style="width:80px;text-align:center;font-weight:800"></td>';
+            echo '<td><span class="apex-badge" style="background:' . esc_attr($color) . ';color:#fff">' . esc_html($label) . '</span></td>';
+            echo '<td><input type="range" class="apex-artist-slider" data-tid="' . esc_attr($a['term_id']) . '" min="0" max="100" value="' . esc_attr($a['weight']) . '" style="width:120px;accent-color:#f59e0b"></td>';
+            echo '<td><button type="button" class="button button-apex secondary apex-reseed-btn" data-tid="' . esc_attr($a['term_id']) . '" data-name="' . esc_attr($a['name']) . '" data-count="' . esc_attr($a['count']) . '" style="padding:2px 8px;font-size:11px;white-space:nowrap">🔀 تنوع‌دهی</button></td>';
+            echo '</tr>';
+        }
+        $html = ob_get_clean();
+
+        wp_send_json_success([
+            'html'          => $html,
+            'page'          => $res['page'],
+            'pages'         => $res['pages'],
+            'per_page'      => $res['per_page'],
+            'total'         => $res['total'],
+            'first_on_page' => $res['total'] ? (($res['page'] - 1) * $res['per_page'] + 1) : 0,
+            'last_on_page'  => min($res['total'], $res['page'] * $res['per_page']),
+            'terms'         => array_column($res['items'], 'term_id'),
+        ]);
+    }
+
+    /** 2.3.12 — امتیازدهی AI فقط به شناسه‌های داده‌شده (همان صفحه)، وگرنه همه. */
+    private static function auto_artist_ai_ids(): void {
+        $ids = $_POST['term_ids'] ?? [];
+        if (is_string($ids)) $ids = json_decode(stripslashes($ids), true) ?: [];
+        $ids = array_values(array_filter(array_map('intval', (array) $ids)));
+        if (count($ids) > 120) $ids = array_slice($ids, 0, 120); // سقف زمان اجرا
+        $res = \ApexOmega\Core\ArtistManager::auto_weight_via_ai($ids);
         if (!empty($res['success'])) wp_send_json_success($res);
         wp_send_json_error($res, 400);
     }
