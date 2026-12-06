@@ -81,6 +81,35 @@ class Admin {
 
     /** پاک کردن ردپا / روشن کردن حالت بدون AI — از کارت «ردیاب خطا» */
     public function handle_debug_actions(): void {
+        /**
+         * 2.3.13 — مسیر پشتیبان ذخیرهٔ وزن هنرمندان (بدون admin-ajax).
+         *
+         * اگر admin-ajax.php روی هاست/DNS بلاک یا کسف شود، درخواست AJAX بی‌صدا
+         * می‌شکند و کاربر فکر می‌کند «ذخیره شد». این مسیر با یک POST معمولی به
+         * همان صفحهٔ مدیریت کار می‌کند و همان متغیرها را می‌نویسد.
+         */
+        if (!empty($_POST['apex_weights_post']) && check_admin_referer('apex_weights_post', '_wpnonce_weights')) {
+            $raw = $_POST['weights'] ?? '';
+            if (is_string($raw)) $raw = json_decode(wp_unslash($raw), true) ?: [];
+            $clean = [];
+            foreach ((array) $raw as $tid => $w) {
+                $tid = (int) $tid;
+                if ($tid > 0) $clean[$tid] = max(0, min(100, (int) $w));
+            }
+            $stored = $clean ? \ApexOmega\Core\ArtistManager::save_weights($clean) : [];
+            $ok = true;
+            foreach ($clean as $tid => $w) { if ((int) ($stored[$tid] ?? -1) !== (int) $w) { $ok = false; break; } }
+            update_option('apex_omega_last_weights_save', [
+                'at' => time(), 'sent' => count($clean), 'total_stored' => count((array) $stored),
+                'missing' => $ok ? 0 : 1, 'user' => get_current_user_id(), 'via' => 'post',
+            ], false);
+            $url = admin_url('admin.php?page=' . sanitize_key($_POST['apex_return_page'] ?? 'apex-omega-artists'));
+            wp_safe_redirect(add_query_arg([
+                'apex_weights_saved' => $ok ? count($clean) : 0,
+                'apex_weights_total' => count((array) $stored),
+            ], $url));
+            exit;
+        }
         if (!current_user_can('manage_options')) return;
         if (!empty($_GET['apex_trace_clear']) && check_admin_referer('apex_trace_clear')) {
             \ApexOmega\Core\Trace::clear();

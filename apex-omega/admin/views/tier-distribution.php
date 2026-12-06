@@ -74,6 +74,13 @@ $last_snap = \ApexOmega\Core\Database::get_last_snapshot();
       <small style="width:100%;color:#92400e;">اگر قالب شما از `artist` یا `singer` استفاده نمی‌کند، اینجا دستی انتخاب کن (مثلاً `post_tag` یا `genre`). بعد از تغییر، صفحه را رفرش کن.</small>
     </div>
 
+    <?php if (isset($_GET['apex_weights_saved'])): $ws=(int)$_GET['apex_weights_saved']; $wt=(int)($_GET['apex_weights_total']??0); ?>
+      <div class="apex-alert <?php echo $ws>0?'success':'error'; ?>" style="margin-top:10px;">
+        <?php echo $ws>0
+          ? '✅ با روش پشتیبان ذخیره شد: ' . esc_html($ws) . ' وزن (مجموع ' . esc_html($wt) . ')'
+          : '❌ ذخیره تأیید نشد — saved=0 total=' . esc_html($wt); ?>
+      </div>
+    <?php endif; ?>
     <?php if ($artist_tax && !empty($artists)): ?>
       <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px;">
         <input type="search" id="apex-td-search" value="<?php echo esc_attr($td_search); ?>" placeholder="🔎 جست‌وجوی هنرمند…" style="min-width:170px;padding:6px 10px;border-radius:8px;border:1px solid #cbd5e1;">
@@ -419,13 +426,31 @@ $last_snap = \ApexOmega\Core\Database::get_last_snapshot();
           Object.keys(_tdDirty).forEach(function(tid){ weights[tid]=_tdDirty[tid]; });
           document.querySelectorAll('.apex-artist-weight').forEach(function(el){ weights[el.dataset.tid]=el.value; });
           btn.textContent='ذخیره…'; var resEl=qs('apex-artist-result');
-          // weights as object needs special handling: use FormData with array notation
           var fd=new FormData(); fd.append('action','apex_save_artist_weights'); fd.append('_ajax_nonce',getNonce());
           for(var tid in weights) fd.append('weights['+tid+']', weights[tid]);
-          fetch(getAjax(),{method:'POST',body:fd,credentials:'same-origin'}).then(r=>r.json()).then(function(j){
-            if(j.success){ _tdDirty={}; if(resEl) resEl.innerHTML='<div class="apex-alert success">✅ ذخیره شد ('+j.data.count+' هنرمند — شامل صفحه‌های دیگر)</div>';}
-            else if(resEl) resEl.innerHTML='<div class="apex-alert error">'+(j.data.message||'خطا')+'</div>';
-          }).catch(e=>{ if(resEl) resEl.innerHTML='<div class="apex-alert error">❌ '+e+'</div>';}).finally(()=>btn.textContent='💾 ذخیره وزن‌ها');
+          // 2.3.13: مسیر پشتیبان با POST معمولی (اگر admin-ajax بلاک/کسف باشد)
+          function fallback(){
+            var f=document.createElement('form'); f.method='post'; f.style.display='none';
+            f.action=location.pathname + '?page=apex-omega-tier';
+            function add(n,v){ var i=document.createElement('input'); i.type='hidden'; i.name=n; i.value=v; f.appendChild(i); }
+            add('apex_weights_post','1');
+            add('_wpnonce_weights', <?php echo wp_json_encode(wp_create_nonce('apex_weights_post')); ?>);
+            add('weights', JSON.stringify(weights));
+            add('apex_return_page','apex-omega-tier');
+            document.body.appendChild(f); f.submit();
+          }
+          fetch(getAjax(),{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){
+            return r.text().then(function(t){ var j=null; try{ j=JSON.parse(t); }catch(e){} if(!j) throw new Error('پاسخ غیرمنتظره'); return j; });
+          }).then(function(j){
+            if(j.success){ _tdDirty={}; if(resEl) resEl.innerHTML='<div class="apex-alert success">✅ ذخیره و تأیید شد: '+j.data.count+' وزن (مجموع در دیتابیس: '+j.data.total_stored+')</div>';}
+            else {
+              if(resEl) resEl.innerHTML='<div class="apex-alert error">❌ '+((j.data&&j.data.message)||'خطا')+' — تلاش با روش پشتیبان…</div>';
+              setTimeout(fallback, 600);
+            }
+          }).catch(function(e){
+            if(resEl) resEl.innerHTML='<div class="apex-alert error">⚠️ AJAX پاسخ نداد — ذخیره با روش پشتیبان…</div>';
+            setTimeout(fallback, 600);
+          }).finally(()=>btn.textContent='💾 ذخیره وزن‌ها');
         });
         bindOnce('apex-artist-ai', function(btn){
           btn.disabled=true; var o=btn.textContent; btn.textContent='AI در حال امتیازدهی…'; var resEl=qs('apex-artist-result');

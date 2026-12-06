@@ -746,15 +746,61 @@ class Ajax {
         wp_send_json_success(['message'=>'ذخیره شد']);
     }
 
+    /**
+     * 2.3.13 — «امتیاز دادم، ذخیره کردم، بعد از رفرش همه شدند پیش‌فرض».
+     *
+     * دو تغییر مهم نسبت به قبل:
+     *  ۱) **merge** به‌جای replace: قبلاً هر ذخیره کل آپشن را با فقط وزن‌های
+     *     همین صفحه بازنویسی می‌کرد؛ اگر درخواست ناقص/کشف‌شده می‌رسید، وزن‌های
+     *     صفحه‌های دیگر پاک می‌شدند.
+     *  ۲) بعد از نوشتن، مقدار را **دوباره می‌خوانیم** و در پاسخ برمی‌گردانیم
+     *     (`saved`/`verified`) تا اگر نوشتن انجام نشده باشد، همان‌جا دیده شود —
+     *     دیگر لازم نیست با رفرش کشف شود.
+     */
     private static function save_artist_weights(): void {
         $weights = $_POST['weights'] ?? [];
         if (is_string($weights)) $weights = json_decode(stripslashes($weights), true) ?: [];
         $clean = [];
         foreach ((array)$weights as $tid=>$w) {
-            $clean[(int)$tid] = max(0,min(100,(int)$w));
+            $tid = (int)$tid;
+            if ($tid <= 0) continue;
+            $clean[$tid] = max(0,min(100,(int)$w));
         }
+        if (!$clean) wp_send_json_error(['message'=>'هیچ وزنی دریافت نشد (درخواست ناقص بود) — دوباره تلاش کنید'], 400);
         \ApexOmega\Core\ArtistManager::save_weights($clean);
-        wp_send_json_success(['message'=>'وزن‌ها ذخیره شد','count'=>count($clean)]);
+        $stored = get_option(\ApexOmega\Core\ArtistManager::OPTION_WEIGHTS, []);
+        if (!is_array($stored)) $stored = [];
+        $missing = [];
+        foreach ($clean as $tid => $w) {
+            if (!array_key_exists($tid, $stored) || (int)$stored[$tid] !== (int)$w) $missing[] = $tid;
+        }
+        update_option('apex_omega_last_weights_save', [
+            'at' => time(), 'sent' => count($clean), 'total_stored' => count($stored),
+            'missing' => count($missing), 'user' => get_current_user_id(),
+        ], false);
+        if ($missing) {
+            wp_send_json_error([
+                'message' => 'ذخیرهٔ ' . count($missing) . ' وزن انجام نشد (احتمالاً کش آپشن). دوباره «ذخیره وزن‌ها» را بزنید.',
+                'missing' => array_slice($missing, 0, 20),
+                'total_stored' => count($stored),
+            ], 500);
+        }
+        wp_send_json_success([
+            'message' => 'وزن‌ها ذخیره شد',
+            'count' => count($clean),
+            'total_stored' => count($stored),
+            'verified' => true,
+            'weights' => self::weights_for($clean),
+        ]);
+    }
+
+    /** وزن‌های فعلی برای شناسه‌های داده‌شده (پاسخ معتبرسازی). */
+    private static function weights_for(array $ids): array {
+        $all = get_option(\ApexOmega\Core\ArtistManager::OPTION_WEIGHTS, []);
+        if (!is_array($all)) $all = [];
+        $out = [];
+        foreach ($ids as $tid => $_) $out[$tid] = (int) ($all[$tid] ?? 20);
+        return $out;
     }
 
     private static function auto_artist_ai(): void {

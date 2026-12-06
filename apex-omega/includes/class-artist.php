@@ -219,14 +219,33 @@ class ArtistManager {
         return $closest;
     }
 
-    public static function save_weights(array $weights): void {
+    /**
+     * 2.3.13 — ذخیرهٔ وزن‌ها همیشه **merge** است، نه replace.
+     *
+     * چرا: صفحه‌بندی یعنی هر بار فقط وزن‌های یک صفحه در دست است. اگر آپشن با
+     * همان زیرمجموعه بازنویسی شود، هر درخواست ناقص یا هر دو ذخیرهٔ هم‌زمان
+     * (اسکریپت قدیمی + اسکریپت جدید) وزن‌های بقیه را پاک می‌کند و نتیجه همان
+     * چیزی است که کاربر دید: «همه شدند پیش‌فرض».
+     *
+     * مقادیر همیشه در بازهٔ ۰–۱۰۰ محدود می‌شوند و از کش آپشن تازه خوانده می‌شوند.
+     */
+    public static function save_weights(array $weights): array {
+        if (function_exists('wp_cache_delete')) wp_cache_delete(self::OPTION_WEIGHTS, 'options');
+        if (function_exists('wp_cache_delete')) wp_cache_delete('alloptions', 'options');
+        $cur = get_option(self::OPTION_WEIGHTS, []);
+        if (!is_array($cur)) $cur = [];
         $clean = [];
-        foreach ($weights as $tid=>$w) {
-            $tid = (int)$tid;
-            $w = max(0, min(100, (int)$w));
-            $clean[$tid] = $w;
+        foreach ($weights as $tid => $w) {
+            $tid = (int) $tid;
+            if ($tid <= 0) continue;
+            $clean[$tid] = max(0, min(100, (int) $w));
         }
-        update_option(self::OPTION_WEIGHTS, $clean, false);
+        if (!$clean) return $cur;
+        $merged = $cur;
+        foreach ($clean as $tid => $w) $merged[$tid] = $w;   // merge، نه $clean
+        update_option(self::OPTION_WEIGHTS, $merged, false);
+        if (function_exists('wp_cache_delete')) wp_cache_delete(self::OPTION_WEIGHTS, 'options');
+        return $merged;
     }
 
     public static function get_weight_for_post(int $post_id): int {

@@ -104,6 +104,23 @@ $total_posts = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE p
       <span id="apex-taxonomy-result" style="color:#065f46;font-weight:700;"></span>
     </div>
     <?php if ($artist_tax && !empty($artists)): ?>
+      <?php
+        // 2.3.13 — وضعیت واقعی ذخیره، بدون حدس: چند وزن ذخیره شده، آخرین ذخیره کِی و از چه مسیری.
+        $__w_all = get_option(\ApexOmega\Core\ArtistManager::OPTION_WEIGHTS, []);
+        $__w_n = is_array($__w_all) ? count($__w_all) : 0;
+        $__last = get_option('apex_omega_last_weights_save', []);
+      ?>
+      <div style="margin-top:10px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:8px 12px;font-size:12px;color:#065f46;">
+        <span>💾 وزن‌های ذخیره‌شده در دیتابیس: <strong id="apex-weights-stored"><?php echo esc_html($__w_n); ?></strong></span>
+        <?php if (!empty($__last['at'])): ?>
+          <span>آخرین ذخیره: <strong><?php echo esc_html(date_i18n('Y-m-d H:i', (int)$__last['at'] + (int)(get_option('gmt_offset') * HOUR_IN_SECONDS))); ?></strong>
+          — ارسال‌شده: <?php echo esc_html((int)($__last['sent'] ?? 0)); ?>، تأییدشده: <?php echo esc_html(max(0, (int)($__last['sent'] ?? 0) - (int)($__last['missing'] ?? 0))); ?>
+          <?php if (!empty($__last['via'])): ?>(مسیر: <?php echo esc_html($__last['via']); ?>)<?php endif; ?></span>
+        <?php else: ?>
+          <span>هنوز ذخیره‌ای ثبت نشده است.</span>
+        <?php endif; ?>
+        <span style="color:#047857">اگر بعد از ذخیره این عدد زیاد نشد، ذخیره واقعاً انجام نشده — نه اینکه نمایش اشتباه باشد.</span>
+      </div>
       <div id="apex-artist-toolbar" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px;">
         <label style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:12px;">
           🔎 جست‌وجوی هنرمند
@@ -183,7 +200,17 @@ $total_posts = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE p
     <?php endif; ?>
   </div>
 
-  <div class="apex-card" style="margin-top:14px; border-top:4px solid #7c3aed; background:#f5f3ff;">
+  <?php if (isset($_GET['apex_weights_saved'])): $ws = (int)$_GET['apex_weights_saved']; $wt = (int)($_GET['apex_weights_total'] ?? 0); ?>
+  <div class="apex-alert <?php echo $ws > 0 ? 'success' : 'error'; ?>" style="margin-top:12px;">
+    <?php if ($ws > 0): ?>
+      ✅ با روش پشتیبان ذخیره شد: <?php echo esc_html($ws); ?> وزن نوشته شد و تأیید شد (مجموع <?php echo esc_html($wt); ?> وزن در دیتابیس).
+    <?php else: ?>
+      ❌ ذخیرهٔ پشتیبان هم تأیید نشد — مقدارها در دیتابیس نرفتند. لطفاً این متن را بفرستید: <?php echo esc_html('saved=0 total=' . $wt); ?>
+    <?php endif; ?>
+  </div>
+<?php endif; ?>
+
+<div class="apex-card" style="margin-top:14px; border-top:4px solid #7c3aed; background:#f5f3ff;">
     <div style="display:flex;justify-content:space-between;align-items:start;flex-wrap:wrap;gap:10px;">
       <div>
         <h3 style="margin:0;">🎛️ الگوی ریتم حرفه‌ای — اولویت با اسم خواننده</h3>
@@ -294,10 +321,37 @@ $total_posts = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE p
       btn.textContent='ذخیره…'; var resEl=qs('apex-artist-result');
       var fd=new FormData(); fd.append('action','apex_save_artist_weights'); fd.append('_ajax_nonce',getNonce());
       for(var tid in weights) fd.append('weights['+tid+']', weights[tid]);
-      fetch(getAjax(),{method:'POST',body:fd,credentials:'same-origin'}).then(r=>r.json()).then(function(j){
-        if(j.success){ _apDirty={}; if(resEl) resEl.innerHTML='<div class=\"apex-alert success\">✅ ذخیره شد ('+j.data.count+' هنرمند — شامل تغییرهای صفحه‌های دیگر)</div>';}
-        else if(resEl) resEl.innerHTML='<div class=\"apex-alert error\">'+(j.data.message||'خطا')+'</div>';
-      }).catch(e=>{ if(resEl) resEl.innerHTML='<div class=\"apex-alert error\">❌ '+e+'</div>';}).finally(()=>btn.textContent='💾 ذخیره وزن‌ها');
+      // 2.3.13: اگر AJAX خطا داد یا جواب JSON نبود، همان داده‌ها را با POST معمولی می‌فرستیم
+      function fallback(){
+        var f=document.createElement('form'); f.method='post'; f.style.display='none';
+        f.action=location.pathname + '?page=apex-omega-artists';
+        function add(n,v){ var i=document.createElement('input'); i.type='hidden'; i.name=n; i.value=v; f.appendChild(i); }
+        add('apex_weights_post','1');
+        add('_wpnonce_weights', <?php echo wp_json_encode(wp_create_nonce('apex_weights_post')); ?>);
+        add('weights', JSON.stringify(weights));
+        add('apex_return_page','apex-omega-artists');
+        document.body.appendChild(f); f.submit();
+      }
+      fetch(getAjax(),{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){
+        return r.text().then(function(t){
+          var j=null; try { j=JSON.parse(t); } catch(e){}
+          if(!j){ throw new Error('پاسخ غیرمنتظره از admin-ajax: '+t.replace(/<[^>]*>/g,' ').trim().slice(0,120)); }
+          return j;
+        });
+      }).then(function(j){
+        if(j.success){
+          _apDirty={};
+          if(resEl) resEl.innerHTML='<div class=\"apex-alert success\">✅ ذخیره و <strong>تأیید شد</strong>: '+j.data.count+' وزن ارسال شد، '+j.data.total_stored+' وزن در دیتابیس است. بعد از رفرش هم باقی می‌ماند.</div>';
+          document.querySelectorAll('.apex-artist-weight').forEach(function(el){ var tr=el.closest('tr'); if(tr) tr.style.opacity='1'; });
+        } else {
+          var msg = (j.data && j.data.message) || 'خطا';
+          if(resEl) resEl.innerHTML='<div class=\"apex-alert error\">❌ '+msg+'<br><small>در حال تلاش با روش پشتیبان…</small></div>';
+          setTimeout(fallback, 600);
+        }
+      }).catch(function(e){
+        if(resEl) resEl.innerHTML='<div class=\"apex-alert error\">⚠️ AJAX پاسخ نداد ('+String(e.message||e).slice(0,120)+')<br><small>در حال ذخیره با روش پشتیبان…</small></div>';
+        setTimeout(fallback, 600);
+      }).finally(()=>btn.textContent='💾 ذخیره وزن‌ها');
     });
     // ——— 2.3.12: صفحه‌بندی + جست‌وجو + مرتب‌سازی (بدون رفرش) ———
     var _apState = { page: <?php echo (int) $art_page; ?>, per_page: <?php echo (int) $art_per_page; ?>, search: <?php echo wp_json_encode($art_search); ?>, orderby: <?php echo wp_json_encode($art_orderby); ?>, order: <?php echo wp_json_encode($art_order); ?> };
